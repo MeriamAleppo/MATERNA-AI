@@ -55,6 +55,7 @@ ACRFS_CSV_PATH = REPORTS_DIR / "acrfs_ranking.csv"
 AUDIT_JSON_PATH = REPORTS_DIR / "uci_audit_summary.json"
 CLINICAL_PROTOCOL_PATH = REPORTS_DIR / "clinical_validation_protocol_fk_bidan.md"
 FKM_UI_BENCHMARK_PATH = REPORTS_DIR / "fkm_ui_literature_benchmark.md"
+MID_RISK_ERROR_ANALYSIS_PATH = REPORTS_DIR / "mid_risk_error_analysis.md"
 
 STATIC_CSS = """
 <style>
@@ -838,6 +839,7 @@ def main() -> None:
         f"Fitur ({len(bundle['feature_names'])}): `{', '.join(bundle['feature_names'])}`\n\n"
         f"- Test Accuracy: **{best_metrics['Test_Accuracy']*100:.2f}%**\n"
         f"- Test F1-Macro: **{best_metrics['Test_F1_Macro']:.4f}**\n"
+        f"- Test QWK: **{best_metrics.get('Test_QWK', 0.0):.4f}**\n"
         f"- Recall Mid Risk: **{best_metrics.get('Recall_Mid_Risk', 0.0)*100:.2f}%**\n"
         f"- Recall High Risk: **{best_metrics['Recall_High_Risk']*100:.2f}%**\n"
         f"- Multiclass Brier: **{best_metrics.get('Multiclass_Brier_Score', 0.0):.4f}**\n"
@@ -854,13 +856,14 @@ def main() -> None:
 
     # Header Utama
     st.markdown(
-        """
+        f"""
         <div class="fktp-header">
             <h1>MATERNA-AI: Sistem Bantu Triase Skrining Dini Risiko Maternal di FKTP</h1>
             <p>
                 Dikembangkan khusus untuk <b>Bidan dan Dokter Umum di Puskesmas &amp; Klinik Pratama (FKTP)</b>
                 menggunakan dataset autentik <i>UCI Maternal Health Risk</i> (zero data leakage),
-                rekayasa hemodinamik <b>MAP &amp; Pulse Pressure</b>, kalibrasi <b>Isotonic + OOF Threshold</b>,
+                rekayasa hemodinamik <b>MAP &amp; Pulse Pressure</b>, model aktif <b>{bundle['model_name']}</b>
+                (<code>{bundle.get('decision_rule', 'cost_bayes')}</code>),
                 dan <i>Clinical Safety Net</i> PNPK POGI 2021.
             </p>
         </div>
@@ -1223,34 +1226,37 @@ def main() -> None:
             st.image(str(comp_img), caption="Perbandingan Test F1-Macro dan Recall Kelas High Risk (S1–S4)", width="stretch")
 
         st.markdown("---")
-        st.subheader("C. Mitigasi False Negative Kelas Mid Risk & Kalibrasi Probabilitas (Test n=91)")
-        k1, k2, k3, k4, k5, k6, k7 = st.columns(7)
+        st.subheader("C. Mitigasi Mid-Risk Collapse (Strategi A–D), QWK, & Kalibrasi Sigmoid vs Isotonic (Test n=91)")
+        k1, k2, k3, k4, k5, k6, k7, k8 = st.columns(8)
         k1.metric("Model Aktif", f"{bundle['scenario_name']}")
         k2.metric("Test Accuracy", f"{best_metrics['Test_Accuracy']*100:.2f}%")
         k3.metric("Test F1-Macro", f"{best_metrics['Test_F1_Macro']:.4f}")
-        k4.metric("Recall Mid Risk", f"{best_metrics.get('Recall_Mid_Risk', 0.0)*100:.2f}%")
-        k5.metric("Recall High Risk", f"{best_metrics['Recall_High_Risk']*100:.2f}%")
-        k6.metric("Multiclass ECE", f"{best_metrics.get('Multiclass_ECE', 0.0):.4f}")
-        k7.metric("ECE High Risk", f"{best_metrics['ECE_High_Risk']:.4f}")
+        k4.metric("Test QWK", f"{best_metrics.get('Test_QWK', 0.0):.4f}")
+        k5.metric("Recall Mid Risk", f"{best_metrics.get('Recall_Mid_Risk', 0.0)*100:.2f}%")
+        k6.metric("Recall High Risk", f"{best_metrics['Recall_High_Risk']*100:.2f}%")
+        k7.metric("Multiclass ECE", f"{best_metrics.get('Multiclass_ECE', 0.0):.4f}")
+        k8.metric("ECE High Risk", f"{best_metrics['ECE_High_Risk']:.4f}")
 
         if not mid_risk_df.empty:
-            st.markdown("**Eksperimen Cost-Matrix `class_weight`, `CalibratedClassifierCV`, & OOF Threshold Tuning (S2 & S3):**")
+            st.markdown("**Eksperimen Strategi A (Ordinal Frank-Hall), B (Cost-Bayes OOF), C (Fold-SMOTE k=5), & D (Asymmetric CW + Sigmoid vs Isotonic):**")
             show_mr_cols = [
+                "Strategy_Group",
                 "Scenario",
                 "Algorithm",
                 "Decision_Rule",
                 "CV_F1_Macro",
+                "CV_QWK",
+                "CV_Recall_Mid_Risk",
+                "CV_Recall_High_Risk",
+                "CV_Multiclass_ECE",
                 "Test_Accuracy",
                 "Test_F1_Macro",
+                "Test_QWK",
                 "Recall_Low_Risk",
                 "Recall_Mid_Risk",
                 "Recall_High_Risk",
-                "Bin_AtRisk_Acc",
                 "Bin_AtRisk_Recall",
-                "Bin_AtRisk_Spec",
-                "Bin_High_Acc",
                 "Bin_High_Recall",
-                "Bin_High_Spec",
                 "Multiclass_Brier_Score",
                 "Multiclass_ECE",
                 "Brier_High_Risk",
@@ -1260,11 +1266,11 @@ def main() -> None:
 
         cm_img = REPORTS_DIR / "confusion_matrix.png"
         if cm_img.exists():
-            st.image(str(cm_img), caption="Perbandingan Confusion Matrix Sebelum vs Sesudah Tuning Mid Risk (S2, Test n=91)", width="stretch")
+            st.image(str(cm_img), caption="Perbandingan Confusion Matrix 3x3: Baseline vs v3.1 vs Model Juara P0 Terbaru (Test n=91)", width="stretch")
 
         cal_img = REPORTS_DIR / "calibration_reliability.png"
         if cal_img.exists():
-            st.image(str(cal_img), caption="Reliability Diagram High Risk, Brier Score & ECE (S2)", width="stretch")
+            st.image(str(cal_img), caption="Reliability Diagram Sigmoid vs Isotonic, Multiclass Brier & ECE (S2)", width="stretch")
 
         st.markdown("**Konfigurasi Optimal Terpilih (Bebas Data Leakage via OOF Stratified 5-Fold):**")
         st.json(bundle.get("best_params", {}))
@@ -1296,16 +1302,16 @@ def main() -> None:
             """
             | Rujukan Akademik / Klinis | Fokus Kajian | Keterkaitan & Adaptasi pada MATERNA-AI (FKTP) |
             | :--- | :--- | :--- |
-            | **D. Amelia dkk.** (Studi Doktoral FKM UI — *Kesmas: National Public Health Journal*) `[TODO: VERIFIKASI SITASI & DOI FINAL JURNAL FKM UI]` | Pemanfaatan pembelajaran mesin untuk memperkuat skrining preeklamsia di fasilitas layanan primer Indonesia. | Mendukung fokus MATERNA-AI pada alat bantu triase dini di Puskesmas/Klinik Pratama yang hanya memiliki tensimeter, termometer (°C), dan cek glukosa kapiler (mg/dL), bukan menunggu biomarker RS rujukan. |
+            | **Dwirani Amelia, Asri Adisasmita, Kemal N. Siregar, & Detty Siti Nurdiati (2025)** — *Kesmas: National Public Health Journal*, 20(2): 147–156, DOI: `10.7454/kesmas.v20i2.2243` | Pemanfaatan *machine learning* (SVM *threshold* `0.43`, Sensitivitas `67,5%`, Spesifisitas `57,23%`, AUC `0,67–0,68`, n=`638` bersih) untuk skrining preeklamsia di layanan primer Indonesia. | Mendukung fokus MATERNA-AI pada triase dini FKTP tanpa biomarker RS rujukan dan perlunya penyesuaian keputusan asimetris (*Cost-Bayes OOF*) serta evaluasi *Multiclass + Binary Triage*. |
             | **PNPK POGI (2021)** — *Diagnosis dan Tata Laksana Preeklamsia* | Ambang hipertensi kehamilan (`>= 140/90` mmHg), hipertensi berat (`>= 160/110` mmHg), dan protokol rujukan berjenjang FKTP &rarr; Sp.OG. | Menjadi landasan aturan deterministik **Clinical Safety Net** pada lapisan inferensi untuk mengeskalasi pasien hipertensi ke status Risiko Tinggi secara transparan. |
             """
         )
 
-        doc_c1, doc_c2 = st.columns(2)
+        doc_c1, doc_c2, doc_c3 = st.columns(3)
         with doc_c1:
             if CLINICAL_PROTOCOL_PATH.exists():
                 st.download_button(
-                    label="Unduh Protokol & Wawancara Validasi Klinis FK / Bidan (.md)",
+                    label="Unduh Protokol Validasi FK / Bidan (.md)",
                     data=CLINICAL_PROTOCOL_PATH.read_text(encoding="utf-8"),
                     file_name="clinical_validation_protocol_fk_bidan.md",
                     mime="text/markdown",
@@ -1314,9 +1320,18 @@ def main() -> None:
         with doc_c2:
             if FKM_UI_BENCHMARK_PATH.exists():
                 st.download_button(
-                    label="Unduh Tabel Benchmark Literatur FKM UI (.md)",
+                    label="Unduh Benchmark Literatur FKM UI (.md)",
                     data=FKM_UI_BENCHMARK_PATH.read_text(encoding="utf-8"),
                     file_name="fkm_ui_literature_benchmark.md",
+                    mime="text/markdown",
+                    width="stretch",
+                )
+        with doc_c3:
+            if MID_RISK_ERROR_ANALYSIS_PATH.exists():
+                st.download_button(
+                    label="Unduh Audit Overlap Mid Risk (.md)",
+                    data=MID_RISK_ERROR_ANALYSIS_PATH.read_text(encoding="utf-8"),
+                    file_name="mid_risk_error_analysis.md",
                     mime="text/markdown",
                     width="stretch",
                 )

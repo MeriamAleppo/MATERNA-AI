@@ -19,9 +19,12 @@ import numpy as np
 import pandas as pd
 from scipy.stats import rankdata
 from sklearn.base import BaseEstimator, ClassifierMixin, clone
+from sklearn.calibration import CalibratedClassifierCV
 from sklearn.feature_selection import chi2, mutual_info_classif
 from sklearn.model_selection import train_test_split
+from sklearn.neighbors import NearestNeighbors
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
+from sklearn.svm import SVC
 from statsmodels.stats.outliers_influence import variance_inflation_factor
 
 RAW_UCI_FEATURES: list[str] = [
@@ -94,6 +97,231 @@ class OOFThresholdClassifier(BaseEstimator, ClassifierMixin):
         preds[proba[:, 1] >= float(self.tau_mid)] = 1
         preds[proba[:, 2] >= float(self.tau_high)] = 2
         return self.classes_[preds]
+
+
+class FrankHallOrdinalClassifier(BaseEstimator, ClassifierMixin):
+    """
+    Dekomposisi klasifikasi ordinal kumulatif (Frank & Hall, 2001) untuk 3 strata
+    berjenjang: Low (0) < Mid (1) < High (2).
+
+    Melatih dua pengklasifikasi biner terkalibrasi:
+    - M_ge1: Low (0) vs Mid+High (1) -> estimasi P(Y >= Mid)
+    - M_ge2: Low+Mid (0) vs High (1) -> estimasi P(Y = High)
+    Lalu menurunkan probabilitas 3 kelas monoton & ternormalisasi (sum = 1).
+    """
+
+    def __init__(
+        self,
+        base_estimator_ge1: Any = None,
+        base_estimator_ge2: Any = None,
+        calibration_method: str = "sigmoid",
+        cv: int = 5,
+        random_state: int = 42,
+    ) -> None:
+        self.base_estimator_ge1 = base_estimator_ge1
+        self.base_estimator_ge2 = base_estimator_ge2
+        self.calibration_method = calibration_method
+        self.cv = cv
+        self.random_state = random_state
+
+    def fit(self, X: Any, y: Any) -> FrankHallOrdinalClassifier:
+        y_arr = np.asarray(y, dtype=int)
+        self.classes_ = np.array([0, 1, 2], dtype=int)
+
+        if self.base_estimator_ge1 is None:
+            est1 = SVC(kernel="rbf", C=1.0, gamma="scale", random_state=self.random_state)
+        else:
+            est1 = clone(self.base_estimator_ge1)
+
+        if self.base_estimator_ge2 is None:
+            est2 = clone(est1)
+        else:
+            est2 = clone(self.base_estimator_ge2)
+
+        y_ge1 = (y_arr >= 1).astype(int)
+        y_ge2 = (y_arr >= 2).astype(int)
+
+        self.clf_ge1_ = CalibratedClassifierCV(
+            est1,
+            method=self.calibration_method,
+            cv=self.cv,
+        ).fit(X, y_ge1)
+        self.clf_ge2_ = CalibratedClassifierCV(
+            est2,
+            method=self.calibration_method,
+            cv=self.cv,
+        ).fit(X, y_ge2)
+        return self
+
+    def predict_proba(self, X: Any) -> np.ndarray:
+        p_ge1 = np.asarray(self.clf_ge1_.predict_proba(X), dtype=float)[:, 1]
+        p_ge2 = np.asarray(self.clf_ge2_.predict_proba(X), dtype=float)[:, 1]
+
+        p_low = np.clip(1.0 - p_ge1, 0.0, 1.0)
+        p_high = np.clip(p_ge2, 0.0, 1.0)
+        p_mid = np.clip(np.maximum(0.0, p_ge1 - p_ge2), 0.0, 1.0)
+
+        probs = np.column_stack([p_low, p_mid, p_high])
+        row_sums = np.maximum(probs.sum(axis=1, keepdims=True), 1e-12)
+        return probs / row_sums
+
+    def predict(self, X: Any) -> np.ndarray:
+        return self.classes_[np.argmax(self.predict_proba(X), axis=1)]
+
+
+class CostSensitiveBayesClassifier(BaseEstimator, ClassifierMixin):
+    """
+    Pembungkus keputusan Cost-Sensitive Bayes (Minimum Expected Clinical Loss).
+
+    `predict_proba` dikembalikan murni tanpa modifikasi dari estimator terkalibrasi
+    sehingga XAI Exact Coalition Shapley, Brier Score, ECE, dan skor risiko kontinu
+    tetap eksak. `predict` memilih kelas dengan kerugian klinis ekspektasi terendah:
+        y_hat = argmin_k sum_j C(k | j) * P(Y = j | x)
+    """
+
+    def __init__(
+        self,
+        estimator: Any,
+        cost_matrix: Any = None,
+    ) -> None:
+        self.estimator = estimator
+        self.cost_matrix = cost_matrix
+
+    def fit(self, X: Any, y: Any) -> CostSensitiveBayesClassifier:
+        self.estimator_ = clone(self.estimator).fit(X, y)
+        self.classes_ = np.asarray(self.estimator_.classes_)
+        if self.cost_matrix is None:
+            self.cost_matrix_ = 1.0 - np.eye(3, dtype=float)
+        else:
+            cmat = np.asarray(self.cost_matrix, dtype=float)
+            if cmat.shape != (3, 3):
+                raise ValueError(f"cost_matrix harus berukuran (3, 3), diterima {cmat.shape}.")
+            self.cost_matrix_ = cmat.copy()
+        return self
+
+    def predict_proba(self, X: Any) -> np.ndarray:
+        return np.asarray(self.estimator_.predict_proba(X), dtype=float)
+
+    def predict(self, X: Any) -> np.ndarray:
+        proba = self.predict_proba(X)
+        expected_loss = proba @ self.cost_matrix_.T
+        return self.classes_[np.argmin(expected_loss, axis=1)]
+
+
+def deterministic_smote_resample(
+    X: np.ndarray,
+    y: np.ndarray,
+    target_class: int = 1,
+    sampling_ratio: float = 0.85,
+    k_neighbors: int = 5,
+    kind: str = "regular",
+    random_state: int = 42,
+) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Implementasi deterministik SMOTE / Borderline-SMOTE (k=5) berbasis NumPy dan
+    scikit-learn NearestNeighbors untuk dijalankan secara ketat DI DALAM lipatan
+    data latih (fold-scoped resampling, bebas data leakage).
+    """
+    X_arr = np.asarray(X, dtype=float)
+    y_arr = np.asarray(y, dtype=int)
+    rng = np.random.default_rng(int(random_state))
+
+    n_majority = int(np.sum(y_arr == 0))
+    idx_c = np.where(y_arr == int(target_class))[0]
+    n_cur = int(len(idx_c))
+    n_target = int(round(float(sampling_ratio) * n_majority))
+
+    if n_target <= n_cur or n_cur < 2:
+        return X_arr.copy(), y_arr.copy()
+
+    X_c = X_arr[idx_c]
+    if kind == "borderline":
+        k_all = min(int(k_neighbors) + 1, len(X_arr))
+        nn_all = NearestNeighbors(n_neighbors=k_all).fit(X_arr)
+        _, all_nb = nn_all.kneighbors(X_c)
+        n_eff_all = max(k_all - 1, 1)
+        diff_cnt = np.sum(y_arr[all_nb[:, 1:]] != int(target_class), axis=1)
+        danger_mask = (diff_cnt >= (n_eff_all // 2)) & (diff_cnt < n_eff_all)
+        seeds = X_c[danger_mask] if int(np.sum(danger_mask)) >= 2 else X_c
+    elif kind == "regular":
+        seeds = X_c
+    else:
+        raise ValueError(f"Mode SMOTE tidak dikenal: {kind!r}. Pilih 'regular' atau 'borderline'.")
+
+    k_eff = min(int(k_neighbors), n_cur - 1)
+    nn_c = NearestNeighbors(n_neighbors=k_eff + 1).fit(X_c)
+    _, nb_c = nn_c.kneighbors(seeds)
+
+    n_add = n_target - n_cur
+    chosen = rng.integers(0, len(seeds), size=n_add)
+    nb_pick = rng.integers(1, k_eff + 1, size=n_add)
+    lam = rng.uniform(0.0, 1.0, size=(n_add, 1))
+
+    synth = seeds[chosen] + lam * (X_c[nb_c[chosen, nb_pick]] - seeds[chosen])
+    X_res = np.vstack([X_arr, synth])
+    y_res = np.concatenate([y_arr, np.full(n_add, int(target_class), dtype=int)])
+    return X_res, y_res
+
+
+class FoldScopedSMOTEClassifier(BaseEstimator, ClassifierMixin):
+    """
+    Pembungkus resampling SMOTE / Borderline-SMOTE yang hanya dijalankan saat `fit(X, y)`
+    di dalam masing-masing lipatan latih CV (Zero Data Leakage).
+    """
+
+    def __init__(
+        self,
+        estimator: Any,
+        target_class: int = 1,
+        sampling_ratio: float = 0.85,
+        also_balance_high: float | None = None,
+        k_neighbors: int = 5,
+        kind: str = "regular",
+        random_state: int = 42,
+    ) -> None:
+        self.estimator = estimator
+        self.target_class = target_class
+        self.sampling_ratio = sampling_ratio
+        self.also_balance_high = also_balance_high
+        self.k_neighbors = k_neighbors
+        self.kind = kind
+        self.random_state = random_state
+
+    def fit(self, X: Any, y: Any) -> FoldScopedSMOTEClassifier:
+        X_arr = np.asarray(X, dtype=float)
+        y_arr = np.asarray(y, dtype=int)
+        self.n_original_samples_ = int(len(y_arr))
+
+        X_res, y_res = deterministic_smote_resample(
+            X_arr,
+            y_arr,
+            target_class=self.target_class,
+            sampling_ratio=self.sampling_ratio,
+            k_neighbors=self.k_neighbors,
+            kind=self.kind,
+            random_state=self.random_state,
+        )
+        if self.also_balance_high is not None:
+            X_res, y_res = deterministic_smote_resample(
+                X_res,
+                y_res,
+                target_class=2,
+                sampling_ratio=float(self.also_balance_high),
+                k_neighbors=self.k_neighbors,
+                kind=self.kind,
+                random_state=int(self.random_state) + 101,
+            )
+
+        self.n_resampled_samples_ = int(len(y_res))
+        self.estimator_ = clone(self.estimator).fit(X_res, y_res)
+        self.classes_ = np.asarray(self.estimator_.classes_)
+        return self
+
+    def predict_proba(self, X: Any) -> np.ndarray:
+        return np.asarray(self.estimator_.predict_proba(np.asarray(X, dtype=float)), dtype=float)
+
+    def predict(self, X: Any) -> np.ndarray:
+        return np.asarray(self.estimator_.predict(np.asarray(X, dtype=float)))
 
 
 def convert_glucose_mgdl_to_mmol(mg_dl: float) -> float:

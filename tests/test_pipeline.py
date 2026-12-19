@@ -520,14 +520,20 @@ class TestMaternaPipeline(unittest.TestCase):
             self.assertEqual(archive_files, [], f"Masih ada berkas lama di archive/: {archive_files}")
         data_files = [p.name for p in (PROJECT_ROOT / "data").iterdir() if p.is_file()]
         self.assertEqual(data_files, ["Maternal Health Risk Data Set.csv"])
+        allowed_src_generators = {"generate_report_visuals.py"}
         for folder_name in ["src", "data", "models", "notebooks", "reports"]:
             folder_path = PROJECT_ROOT / folder_name
             if folder_path.exists():
-                gen_scripts = list(folder_path.rglob("generate_*.py"))
+                gen_scripts = [
+                    p
+                    for p in folder_path.rglob("generate_*.py")
+                    if not (folder_name == "src" and p.name in allowed_src_generators)
+                ]
                 self.assertEqual(gen_scripts, [], f"Skrip generator legacy ditemukan di {folder_name}: {gen_scripts}")
 
         src_files = [
             PROJECT_ROOT / "src" / "app.py",
+            PROJECT_ROOT / "src" / "generate_report_visuals.py",
             PROJECT_ROOT / "src" / "preprocess_and_acrfs.py",
             PROJECT_ROOT / "src" / "train_and_evaluate.py",
             PROJECT_ROOT / "src" / "xai_local.py",
@@ -547,6 +553,7 @@ class TestMaternaPipeline(unittest.TestCase):
             PROJECT_ROOT / "notebooks" / "materna_uci_experiments.ipynb",
             PROJECT_ROOT / "reports" / "clinical_validation_protocol_fk_bidan.md",
             PROJECT_ROOT / "reports" / "fkm_ui_literature_benchmark.md",
+            PROJECT_ROOT / "reports" / "mid_risk_error_analysis.md",
         ]
         for path in doc_files:
             self.assertTrue(path.exists(), f"Berkas wajib tidak ditemukan: {path}")
@@ -604,7 +611,11 @@ class TestMaternaPipeline(unittest.TestCase):
         allowed_report_md = {
             "clinical_validation_protocol_fk_bidan.md",
             "fkm_ui_literature_benchmark.md",
+            "mid_risk_error_analysis.md",
         }
+        err_analysis_text = (PROJECT_ROOT / "reports" / "mid_risk_error_analysis.md").read_text(encoding="utf-8")
+        for token in ["10.7454/kesmas.v20i2.2243", "Disagreement", "Van Calster", "PNPK POGI 2021"]:
+            self.assertIn(token, err_analysis_text)
         allowed_report_exts = {".csv", ".json", ".png"}
         for rep_file in (PROJECT_ROOT / "reports").iterdir():
             self.assertTrue(rep_file.is_file(), f"Item non-berkas tidak diharapkan di reports/: {rep_file}")
@@ -743,6 +754,190 @@ class TestMaternaPipeline(unittest.TestCase):
         )
         self.assertIn("Risk_Score_0_100", batch_df.columns)
         self.assertGreaterEqual(float(batch_df.loc[0, "Risk_Score_0_100"]), 75.0)
+
+    def test_ordinal_frank_hall_probability_axioms(self) -> None:
+        from sklearn.pipeline import Pipeline
+        from sklearn.preprocessing import StandardScaler
+        from sklearn.svm import SVC
+        from src.preprocess_and_acrfs import FrankHallOrdinalClassifier
+
+        X_tr = self.X_train[PRUNED_S2_FEATURES]
+        y_tr = self.y_train.to_numpy(dtype=int)
+        X_te = self.X_test[PRUNED_S2_FEATURES]
+
+        for method in ["sigmoid", "isotonic"]:
+            pipe = Pipeline(
+                [
+                    ("scaler", StandardScaler()),
+                    (
+                        "clf",
+                        FrankHallOrdinalClassifier(
+                            base_estimator_ge1=SVC(kernel="rbf", C=1.0, gamma="scale", random_state=42),
+                            base_estimator_ge2=SVC(kernel="rbf", C=1.0, gamma="scale", random_state=42),
+                            calibration_method=method,
+                            cv=5,
+                            random_state=42,
+                        ),
+                    ),
+                ]
+            ).fit(X_tr, y_tr)
+
+            probs = pipe.predict_proba(X_te)
+            preds = pipe.predict(X_te)
+            self.assertEqual(probs.shape, (len(X_te), 3))
+            self.assertTrue(np.all(np.isfinite(probs)))
+            self.assertTrue(np.all((probs >= 0.0) & (probs <= 1.0)))
+            np.testing.assert_allclose(probs.sum(axis=1), np.ones(len(X_te)), atol=1e-12)
+            self.assertTrue(set(np.unique(preds)).issubset({0, 1, 2}))
+
+            xai_res = compute_local_feature_contributions(
+                pipeline=pipe,
+                x_instance_df=X_te.iloc[[0]],
+                X_background_df=X_tr,
+                target_class=2,
+            )
+            self.assertLess(xai_res["additivity_error"], 1e-10)
+
+    def test_fold_scoped_smote_and_cost_bayes_zero_leakage(self) -> None:
+        from sklearn.calibration import CalibratedClassifierCV
+        from sklearn.pipeline import Pipeline
+        from sklearn.preprocessing import StandardScaler
+        from sklearn.svm import SVC
+        from src.preprocess_and_acrfs import (
+            CostSensitiveBayesClassifier,
+            FoldScopedSMOTEClassifier,
+        )
+        from src.train_and_evaluate import select_optimal_cost_matrix_oof
+
+        X_tr = self.X_train[PRUNED_S2_FEATURES]
+        y_tr = self.y_train.to_numpy(dtype=int)
+        X_te = self.X_test[PRUNED_S2_FEATURES]
+
+        # 1. Fold-Scoped SMOTE tidak menyentuh StandardScaler (n_samples_seen_ == 360)
+        smote_pipe = Pipeline(
+            [
+                ("scaler", StandardScaler()),
+                (
+                    "clf",
+                    FoldScopedSMOTEClassifier(
+                        estimator=CalibratedClassifierCV(
+                            SVC(kernel="rbf", C=1.0, gamma="scale", random_state=42),
+                            method="sigmoid",
+                            cv=5,
+                        ),
+                        target_class=1,
+                        sampling_ratio=0.85,
+                        k_neighbors=5,
+                        kind="regular",
+                        random_state=42,
+                    ),
+                ),
+            ]
+        ).fit(X_tr, y_tr)
+        self.assertEqual(int(np.asarray(smote_pipe.named_steps["scaler"].n_samples_seen_).ravel()[0]), 360)
+        self.assertGreater(
+            smote_pipe.named_steps["clf"].n_resampled_samples_,
+            smote_pipe.named_steps["clf"].n_original_samples_,
+        )
+        smote_probs = smote_pipe.predict_proba(X_te)
+        np.testing.assert_allclose(smote_probs.sum(axis=1), np.ones(len(X_te)), atol=1e-12)
+
+        # 2. Optimasi cost matrix OOF murni di X_train & CostSensitiveBayesClassifier jaga predict_proba utuh
+        rng = np.random.default_rng(42)
+        raw_oof = rng.dirichlet([2.0, 1.0, 1.0], size=len(y_tr))
+        sel_a = select_optimal_cost_matrix_oof(raw_oof, y_tr)
+        X_te_corrupt = X_te.copy()
+        X_te_corrupt[:] = 9999.0
+        sel_b = select_optimal_cost_matrix_oof(raw_oof, y_tr)
+        np.testing.assert_allclose(sel_a["cost_matrix"], sel_b["cost_matrix"], atol=1e-12)
+
+        base_cal = CalibratedClassifierCV(
+            SVC(kernel="rbf", C=1.0, gamma="scale", random_state=42),
+            method="sigmoid",
+            cv=5,
+        )
+        cb_pipe = Pipeline(
+            [
+                ("scaler", StandardScaler()),
+                ("clf", CostSensitiveBayesClassifier(estimator=base_cal, cost_matrix=sel_a["cost_matrix"])),
+            ]
+        ).fit(X_tr, y_tr)
+        p_cb = cb_pipe.predict_proba(X_te)
+        p_inner = cb_pipe.named_steps["clf"].estimator_.predict_proba(
+            cb_pipe.named_steps["scaler"].transform(X_te)
+        )
+        np.testing.assert_allclose(p_cb, p_inner, atol=1e-12)
+        expected_pred = np.argmin(p_cb @ sel_a["cost_matrix"].T, axis=1)
+        np.testing.assert_array_equal(cb_pipe.predict(X_te), expected_pred)
+
+    def test_p0_champion_constraints_and_smoke_profiles(self) -> None:
+        from src.app import load_model_and_reports, run_fktp_triage_inference
+
+        if not MODEL_PATH.exists():
+            self.skipTest("Bundel model belum tersedia.")
+        bundle = load_model_and_reports()["bundle"]
+        m = bundle["metrics"]
+
+        self.assertGreaterEqual(float(m["CV_Recall_High_Risk"]), 0.80)
+        self.assertLessEqual(float(m["CV_Multiclass_ECE"]), 0.12)
+        self.assertGreaterEqual(float(m["Recall_High_Risk"]), 0.80)
+        self.assertTrue(-1.0 <= float(m["CV_QWK"]) <= 1.0)
+        self.assertTrue(-1.0 <= float(m["Test_QWK"]) <= 1.0)
+
+        # Smoke test Low, Mid, dan High Risk
+        smoke_cases = [
+            ("Low Risk", 25, 110, 70, 108.0, 36.7, 76),
+            ("Mid Risk", 24, 120, 80, 126.0, 37.8, 80),
+            ("High Risk", 34, 145, 92, 126.0, 36.8, 84),
+        ]
+        for expected_lbl, age, sbp, dbp, bs_mgdl, temp_c, hr in smoke_cases:
+            res = run_fktp_triage_inference(
+                bundle=bundle,
+                age=age,
+                systolic_bp=sbp,
+                diastolic_bp=dbp,
+                bs_mmol=convert_glucose_mgdl_to_mmol(bs_mgdl),
+                body_temp_f=convert_temp_c_to_f(temp_c),
+                heart_rate=hr,
+            )
+            self.assertEqual(res["status"], "ok")
+            self.assertEqual(res["safety"]["final_label"], expected_lbl)
+            self.assertLess(res["xai"]["additivity_error"], 1e-10)
+
+    def test_publication_report_visuals_and_risk_score_summary(self) -> None:
+        import pandas as pd
+        from PIL import Image
+
+        expected_pngs = [
+            "patient_class_distribution.png",
+            "algorithm_risk_score_distribution.png",
+            "roc_curves_multialgorithm.png",
+            "data_preprocessing_flowchart.png",
+            "clinical_threshold_tradeoff.png",
+        ]
+        for fname in expected_pngs:
+            img_path = PROJECT_ROOT / "reports" / fname
+            self.assertTrue(img_path.exists(), f"Visualisasi publikasi tidak ditemukan: {img_path}")
+            with Image.open(img_path) as im:
+                dpi = im.info.get("dpi", (0, 0))
+                self.assertGreaterEqual(float(dpi[0]), 299.0, f"DPI {fname} harus >= 300, terbaca {dpi}")
+
+        summary_csv = PROJECT_ROOT / "reports" / "algorithm_risk_scores_summary.csv"
+        self.assertTrue(summary_csv.exists(), "CSV ringkasan skor risiko tidak ditemukan.")
+        df_sum = pd.read_csv(summary_csv)
+        self.assertEqual(len(df_sum), 18)
+        self.assertFalse(df_sum.isna().any().any())
+        for algo in df_sum["Algorithm"].unique():
+            sub = df_sum[df_sum["Algorithm"] == algo].set_index("Actual_Class")
+            self.assertGreater(
+                float(sub.loc["High Risk", "Median_Score"]),
+                float(sub.loc["Low Risk", "Median_Score"]),
+                f"Median skor High Risk harus > Low Risk pada {algo}",
+            )
+
+        fkm_text = (PROJECT_ROOT / "reports" / "fkm_ui_literature_benchmark.md").read_text(encoding="utf-8")
+        for token in ["https://scholarhub.ui.ac.id/kesmas/vol20/iss2/8", "59,37%", "29,34%", "0,24"]:
+            self.assertIn(token, fkm_text)
 
 
 if __name__ == "__main__":

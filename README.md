@@ -7,7 +7,7 @@
 [![XAI](https://img.shields.io/badge/XAI-Exact%20Coalition%20Shapley-0D9488?style=for-the-badge)](#35-explainable-ai-exact-coalition-shapley--clinical-safety-net-pnpk-pogi-2021)
 [![Streamlit](https://img.shields.io/badge/Streamlit-1.66-FF4B4B?style=for-the-badge&logo=streamlit&logoColor=white)](https://streamlit.io/)
 [![Dataset](https://img.shields.io/badge/UCI%20ID%20863-451%20Unik%20Bersih-0A66C2?style=for-the-badge)](#4-audit-dataset-autentik-uci--temuan-eda)
-[![Best Test F1-Macro](https://img.shields.io/badge/S2%20SVM%20OOF%20F1--Macro-0.6279-2EA043?style=for-the-badge)](#5-benchmark-studi-ablasi-s1s4--mitigasi-mid-risk)
+[![Best Test F1-Macro](https://img.shields.io/badge/P0%20Recall%20Mid%20Risk-52.38%25%20(vs%2019.05%25)-2EA043?style=for-the-badge)](#5-benchmark-studi-ablasi-s1s4--mitigasi-mid-risk)
 
 <p align="center">
   <b>Mata Kuliah:</b> Penambangan Data (<i>Data Mining</i>) — Semester Ganjil 2026/2027 &nbsp;|&nbsp;
@@ -35,7 +35,7 @@
 
 ## 1. Ringkasan Eksekutif & Ruang Lingkup CDSS FKTP
 
-**MATERNA-AI (v3.1)** adalah purwarupa *Clinical Decision Support System* (CDSS) untuk **triase skrining awal risiko maternal dan kewaspadaan preeklamsia di Fasilitas Kesehatan Tingkat Pertama (FKTP)**—khususnya bagi **Bidan dan Dokter Umum di Puskesmas, Pustu, dan Klinik Pratama**. Sesuai kebijakan tegas **Single-Dataset Architecture**, sistem ini dibangun **100% di atas 1 dataset publik tunggal yang terverifikasi secara ilmiah**, yaitu **UCI Maternal Health Risk Data Set** (*Marzia Ahmed & Mohammod Abul Kashem, 2020*, ID 863, DOI: `10.24432/C5DP5D`, `data/Maternal Health Risk Data Set.csv`, `451` observasi unik bersih), dengan tata kelola ketat *zero data leakage* (deduplikasi penuh sebelum partisi data latih–uji).
+**MATERNA-AI (v3.2 — Sprint Optimasi P0)** adalah purwarupa *Clinical Decision Support System* (CDSS) untuk **triase skrining awal risiko maternal dan kewaspadaan preeklamsia di Fasilitas Kesehatan Tingkat Pertama (FKTP)**—khususnya bagi **Bidan dan Dokter Umum di Puskesmas, Pustu, dan Klinik Pratama**. Sesuai kebijakan tegas **Single-Dataset Architecture**, sistem ini dibangun **100% di atas 1 dataset publik tunggal yang terverifikasi secara ilmiah**, yaitu **UCI Maternal Health Risk Data Set** (*Marzia Ahmed & Mohammod Abul Kashem, 2020*, ID 863, DOI: `10.24432/C5DP5D`, `data/Maternal Health Risk Data Set.csv`, `451` observasi unik bersih), dengan tata kelola ketat *zero data leakage* (Kapoor & Narayanan, 2023).
 
 > [!WARNING]
 > **Batasan Penggunaan Klinis (CDSS Scope):**
@@ -143,14 +143,17 @@ Rekap lengkap 20 baris tersimpan di `reports/benchmark_uci_results.csv` (`Experi
 | `S3_ACRFS_Top5` | SVM (RBF Standard Default) | `argmax` | 0.5758 | 0.6703 | 0.5215 | 0.9149 | 0.0000 | 0.7826 | 0.4489 | 0.0705 | 0.0886 | `[[43, 3, 1], [17, 0, 4], [3, 2, 18]]` |
 | `S3_ACRFS_Top5` | SVM + Isotonic + OOF (Mid-Sensitivity) | `tau_high=0.27, tau_mid=0.25` | 0.5649 | 0.5604 | 0.5332 | 0.5532 | **0.2381** | **0.8696** | 0.4594 | 0.0527 | 0.0520 | `[[26, 16, 5], [12, 5, 4], [2, 1, 20]]` |
 
-### Ringkasan Model Produksi Terpilih (`models/materna_uci_model.joblib`)
-- **Algoritma & Skenario:** `SVM + Isotonic + OOF Threshold (Balanced)` pada **`S2_Pruned_MAP_6Fitur`** (`Age, BS, BodyTemp, HeartRate, MAP, PulsePressure`)
-- **Perbaikan Sebelum vs Sesudah Tuning (`S2`):**
-  - `Test Accuracy`: `71.43%` &rarr; **`72.53%`**
-  - `Test F1-Macro`: `0.6059` &rarr; **`0.6279`**
-  - `Recall Mid Risk`: `14.29%` (`3/21`) &rarr; **`19.05%`** (`4/21`, +33,3% relatif; atau **`28.57%`** / `6/21` pada mode *Mid-Sensitivity*)
-  - `Recall High Risk`: `82.61%` (`19/23`) &rarr; **`86.96%`** (`20/23`, tetap melampaui target keselamatan `>= 80%`)
-  - `ECE High Risk`: `0.0472` &rarr; **`0.0273`** (penurunan error kalibrasi sebesar **42,2%** melalui `CalibratedClassifierCV` Isotonik).
+### Ringkasan Model Juara P0 Terpilih (`models/materna_uci_model.joblib`)
+- **Algoritma & Skenario:** `SVM (CW 1:2.5:2.0, C=3.0) + Isotonic + Cost-Bayes OOF` pada **`S2_Pruned_MAP_6Fitur`** (`Age, BS, BodyTemp, HeartRate, MAP, PulsePressure`)
+- **Aturan Keputusan (Seleksi 100% OOF-Only):** `cost_bayes(L|M=3.0, L|H=6.0, M|H=3.0, H|L=2.5, H|M=2.0)`
+- **Perbaikan `Baseline` &rarr; `v3.1` &rarr; `Juara P0` (`S2`, Test `n = 91`):**
+  - `Recall Mid Risk`: `14.29%` (`3/21`) &rarr; `19.05%` (`4/21`) &rarr; **`52.38%`** (`11/21`, **+175% relatif vs v3.1**)
+  - `Recall High Risk`: `82.61%` (`19/23`) &rarr; `86.96%` (`20/23`) &rarr; **`82.61%`** (`19/23`, **`0` kasus *High Risk* lolos ke *Low Risk***)
+  - `Binary_AtRisk Recall`: `65.91%` &rarr; `70.45%` &rarr; **`86.36%`** | `Binary_HighAlert Spec`: **`89.71%`**
+  - `Test Accuracy / F1-Macro / QWK`: `58.24%` / `0.5889` / `0.6192`
+  - `Test Kalibrasi`: `MC-Brier = 0.4097` (membaik vs v3.1 `0.4128`), `MC-ECE = 0.0476` (membaik vs v3.1 `0.0540`), `ECE High Risk = 0.0443`
+  - `Confusion Matrix 3×3 [Low, Mid, High]`: `[[23, 21, 3], [6, 11, 4], [0, 4, 19]]`
+- **Audit *Irreducible Feature Overlap*:** Lihat [reports/mid_risk_error_analysis.md](reports/mid_risk_error_analysis.md) (`k=5 NN` *disagreement* kelas *Mid Risk* = `69.4%`, **`81.2%`** non-*Mid* majority, **`54.1%`** dikelilingi mayoritas *Low Risk*).
 
 ---
 
@@ -194,7 +197,8 @@ MATERNA-AI/
 │   ├── model_comparison.png                        # Komparasi Test F1-Macro & Recall High Risk (300 dpi)
 │   ├── calibration_reliability.png                 # Reliability diagram High Risk, Brier & ECE (300 dpi)
 │   ├── clinical_validation_protocol_fk_bidan.md    # Lembar wawancara 4 aspek & validasi klinis FK/Bidan
-│   └── fkm_ui_literature_benchmark.md              # Tabel benchmark terstruktur studi FKM UI vs MATERNA-AI
+│   ├── fkm_ui_literature_benchmark.md              # Tabel benchmark terstruktur studi FKM UI vs MATERNA-AI
+│   └── mid_risk_error_analysis.md                  # Audit kuantitatif irreducible overlap (k=5 NN) & perbandingan Strategi A–D
 ├── src/
 │   ├── __init__.py
 │   ├── preprocess_and_acrfs.py                     # Audit UCI, CBV, Safety Net, OOFThresholdClassifier, VIF, ACRFS
@@ -233,9 +237,11 @@ uv pip install --python .\.venv\Scripts\python.exe -r requirements.txt
 
 1. **Marzia Ahmed & Mohammod Abul Kashem (2020).** *Maternal Health Risk Data Set*. UCI Machine Learning Repository (ID 863). DOI: `10.24432/C5DP5D`.
 2. **Perkumpulan Obstetri dan Ginekologi Indonesia (POGI) (2021).** *Pedoman Nasional Pelayanan Kedokteran (PNPK): Diagnosis dan Tata Laksana Preeklamsia*. Jakarta: HKFM POGI.
-3. **D. Amelia dkk.** (Studi Doktoral FKM UI — *Kesmas: National Public Health Journal*). `[TODO: VERIFIKASI SITASI & DOI FINAL JURNAL FKM UI]`.
+3. **Dwirani Amelia, Asri Adisasmita, Kemal N. Siregar, & Detty Siti Nurdiati (2025).** "Machine Learning for Preeclampsia Prediction: Enhancing Screening in Primary Health Care," *Kesmas: Jurnal Kesehatan Masyarakat Nasional (National Public Health Journal)*, vol. 20, no. 2, pp. 147–156. DOI: `10.7454/kesmas.v20i2.2243`.
 4. **E. Sreehari & L. D. D. Babu (2025).** "A novel aggregated coefficient ranking based feature selection strategy for enhancing the diagnosis of breast cancer classification using machine learning," *Scientific Reports*, vol. 15, DOI: `10.1038/s41598-025-87826-7`.
-5. **S. M. Lundberg & S.-I. Lee (2017).** "A unified approach to interpreting model predictions," *Advances in Neural Information Processing Systems (NeurIPS)*, vol. 30, pp. 4765–4774.
+5. **S. Kapoor & A. Narayanan (2023).** "Leakage and the reproducibility crisis in machine-learning-based science," *Patterns*, vol. 4, no. 9, 100804. DOI: `10.1016/j.patter.2023.100804`.
+6. **B. Van Calster, D. J. McLernon, M. van Smeden, L. Wynants, & E. W. Steyerberg (2019).** "Calibration: the Achilles heel of predictive analytics," *BMC Medicine*, vol. 17, 230. DOI: `10.1186/s12916-019-1466-7`.
+7. **S. M. Lundberg & S.-I. Lee (2017).** "A unified approach to interpreting model predictions," *Advances in Neural Information Processing Systems (NeurIPS)*, vol. 30, pp. 4765–4774.
 
 ---
 
