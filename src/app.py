@@ -1,1591 +1,1325 @@
-#!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """
-================================================================================
-MATERNA-AI: Multi-Tier Clinical Decision Support System for Early Preeclampsia
-Prediction & Risk Trajectory
-================================================================================
-Pengembang   : Nayyara Rauf Ghani Al Khayri (NIM: A11.2024.16055)
-Program Studi: Teknik Informatika, Universitas Dian Nuswantoro (UDINUS)
-File         : src/app.py
+MATERNA-AI — Aplikasi Clinical Decision Support System (CDSS) Layanan Primer (FKTP).
+
+Target Pengguna:
+    Bidan & Dokter Umum di Fasilitas Kesehatan Tingkat Pertama (Puskesmas & Klinik Pratama)
+    sebagai alat bantu triase skrining ANC awal, bukan pengganti diagnosis klinis Sp.OG.
+
 Cara Menjalankan:
     streamlit run src/app.py
-================================================================================
 """
 
 from __future__ import annotations
 
+import io
 import json
 import sys
+from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 import joblib
+import matplotlib
+
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import streamlit as st
 
-# Pastikan root direktori proyek terdaftar pada sys.path agar modul materna_ai dapat diimpor
 CURRENT_FILE = Path(__file__).resolve()
 PROJECT_ROOT = CURRENT_FILE.parent.parent if CURRENT_FILE.parent.name == "src" else CURRENT_FILE.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from materna_ai.config import (
-    ALL_FEATURES,
-    DIPSTICK_MAP,
-    FEATURE_CLINICAL_META,
-    INV_DIPSTICK_MAP,
-    SUBTYPE_MAP,
-    TIER1_CORE_12_FEATURES,
-    TIER1_ENGINE_FEATURES,
-    TIER1_FEATURES,
-    TIER2_BIOMARKER_FEATURES,
-    TRAJECTORY_FEATURES,
+from src.preprocess_and_acrfs import (
+    INV_LABEL_MAP,
+    UCI_CITATION,
+    apply_clinical_safety_net,
+    convert_glucose_mgdl_to_mmol,
+    convert_glucose_mmol_to_mgdl,
+    convert_temp_c_to_f,
+    convert_temp_f_to_c,
+    validate_patient_cbv,
 )
-from materna_ai.feature_engineering import (
-    compute_acrfs_feature_ranking,
-    compute_hemodynamic_trajectory_summary,
-)
-from materna_ai.pdf_generator import generate_clinical_referral_pdf_bytes
-from materna_ai.pogi_engine import evaluate_pogi_decision_rules
-from materna_ai.validator import validate_and_audit_patient_input
-from materna_ai.xai_explainer import (
-    compute_shap_and_lime_explanation,
-    render_shap_waterfall_plot,
-)
+from src.train_and_evaluate import compute_composite_risk_details
+from src.xai_local import compute_local_feature_contributions
 
-# Direktori Artefak Proyek
-DATA_DIR = PROJECT_ROOT / "data"
 MODELS_DIR = PROJECT_ROOT / "models"
 REPORTS_DIR = PROJECT_ROOT / "reports"
-LOGS_DIR = PROJECT_ROOT / "logs"
-LEGACY_FIGURES_DIR = PROJECT_ROOT / "report" / "figures"
+MODEL_BUNDLE_PATH = MODELS_DIR / "materna_uci_model.joblib"
+BENCHMARK_CSV_PATH = REPORTS_DIR / "benchmark_uci_results.csv"
+MID_RISK_CSV_PATH = REPORTS_DIR / "mid_risk_tuning_results.csv"
+VIF_CSV_PATH = REPORTS_DIR / "vif_diagnostics.csv"
+ACRFS_CSV_PATH = REPORTS_DIR / "acrfs_ranking.csv"
+AUDIT_JSON_PATH = REPORTS_DIR / "uci_audit_summary.json"
+CLINICAL_PROTOCOL_PATH = REPORTS_DIR / "clinical_validation_protocol_fk_bidan.md"
+FKM_UI_BENCHMARK_PATH = REPORTS_DIR / "fkm_ui_literature_benchmark.md"
+
+STATIC_CSS = """
+<style>
+    .stApp {
+        background-color: #F8FAFC;
+        color: #0F172A;
+    }
+    .fktp-header {
+        background: linear-gradient(135deg, #0F172A 0%, #0F766E 100%);
+        color: #FFFFFF;
+        padding: 1.4rem 1.8rem;
+        border-radius: 14px;
+        border-left: 6px solid #2DD4BF;
+        margin-bottom: 1.1rem;
+        box-shadow: 0 6px 18px rgba(15, 23, 42, 0.16);
+    }
+    .fktp-header h1 {
+        color: #FFFFFF;
+        margin: 0 0 0.35rem 0;
+        font-size: 1.65rem;
+        font-weight: 800;
+    }
+    .fktp-header p {
+        color: #E2E8F0;
+        margin: 0;
+        font-size: 0.96rem;
+        line-height: 1.5;
+    }
+    .clinical-disclaimer {
+        background-color: #FFFBEB;
+        border: 1px solid #F59E0B;
+        border-left: 6px solid #D97706;
+        border-radius: 10px;
+        padding: 0.9rem 1.2rem;
+        color: #78350F;
+        margin-bottom: 1rem;
+        font-size: 0.92rem;
+    }
+    .hemo-card {
+        background-color: #FFFFFF;
+        border: 1px solid #CBD5E1;
+        border-top: 4px solid #0D9488;
+        border-radius: 10px;
+        padding: 0.9rem 1.1rem;
+        box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+    }
+    .risk-low {
+        background-color: #ECFDF5;
+        border: 1px solid #10B981;
+        border-left: 6px solid #059669;
+        color: #064E3B;
+        border-radius: 10px;
+        padding: 1rem 1.2rem;
+        margin-bottom: 0.8rem;
+    }
+    .risk-mid {
+        background-color: #FFFBEB;
+        border: 1px solid #F59E0B;
+        border-left: 6px solid #D97706;
+        color: #78350F;
+        border-radius: 10px;
+        padding: 1rem 1.2rem;
+        margin-bottom: 0.8rem;
+    }
+    .risk-high {
+        background-color: #FEF2F2;
+        border: 1px solid #EF4444;
+        border-left: 6px solid #DC2626;
+        color: #7F1D1D;
+        border-radius: 10px;
+        padding: 1rem 1.2rem;
+        margin-bottom: 0.8rem;
+    }
+    .safety-net-alert {
+        background-color: #FEF2F2;
+        border: 2px solid #DC2626;
+        border-radius: 10px;
+        padding: 0.95rem 1.15rem;
+        color: #7F1D1D;
+        margin-bottom: 0.85rem;
+        font-weight: 600;
+    }
+</style>
+"""
+
+FKTP_RECOMMENDATIONS: dict[int, dict[str, Any]] = {
+    0: {
+        "title": "Risiko Rendah (Low Risk) — Pemantauan ANC Rutin FKTP",
+        "css_class": "risk-low",
+        "actions": [
+            "Lanjutkan pemeriksaan Antenatal Care (ANC) terpadu rutin sesuai jadwal minimal 6 kali di Puskesmas/Klinik Pratama.",
+            "Dokumentasikan tekanan darah, MAP, dan kadar glukosa di Buku KIA.",
+            "Berikan edukasi tanda bahaya kehamilan (nyeri kepala hebat, pandangan kabur, nyeri epigastrium, bengkak mendadak).",
+        ],
+    },
+    1: {
+        "title": "Risiko Sedang (Mid Risk) — Kewaspadaan Dini & Evaluasi Dokter Umum FKTP",
+        "css_class": "risk-mid",
+        "actions": [
+            "Jadwalkan evaluasi ulang tekanan darah dan MAP lebih rapat (tiap 1–2 minggu) bersama Bidan & Dokter Umum Puskesmas.",
+            "Lakukan pemeriksaan proteinuria urin carik celup (dipstick) serta verifikasi kadar gula darah puasa/sewaktu (skrining DM gestasional).",
+            "Evaluasi faktor risiko preeklamsia sesuai PNPK POGI 2021 (jika usia gestasi <16 minggu dan terdapat faktor risiko majemuk, konsultasikan indikasi profilaksis aspirin dosis rendah & suplementasi kalsium dengan dokter).",
+        ],
+    },
+    2: {
+        "title": "Risiko Tinggi (High Risk) — Triage Prioritas & Rujukan Terencana ke Sp.OG / RS PONEK",
+        "css_class": "risk-high",
+        "actions": [
+            "Segera lakukan konfirmasi ulang tekanan darah (ulang setelah istirahat 15 menit pada posisi tenang) dan pemeriksaan proteinuria dipstick di FKTP.",
+            "Konsultasikan segera dengan Dokter Umum Puskesmas untuk penyiapan rujukan vertikal terencana/segera ke Dokter Sp.OG atau RS Rujukan PONEK.",
+            "Bila ditemukan hipertensi berat (>=160/110 mmHg) atau tanda bahaya eklamsia, jalankan protokol stabilisasi awal FKTP (akses IV, pemantauan ketat, koordinasi rujukan gawat darurat obstetri) sesuai PNPK POGI 2021.",
+        ],
+    },
+}
+
+FEATURE_LABELS_ID: dict[str, str] = {
+    "Age": "Usia Ibu (tahun)",
+    "SystolicBP": "Tekanan Darah Sistolik (mmHg)",
+    "DiastolicBP": "Tekanan Darah Diastolik (mmHg)",
+    "BS": "Glukosa Darah (mmol/L)",
+    "BodyTemp": "Suhu Tubuh (°F)",
+    "HeartRate": "Denyut Nadi / Jantung (bpm)",
+    "MAP": "Mean Arterial Pressure / MAP (mmHg)",
+    "PulsePressure": "Pulse Pressure / PP (mmHg)",
+}
 
 
-# ==============================================================================
-# 1. KONFIGURASI HALAMAN & STYLING CSS DARK CLINICAL THEME
-# ==============================================================================
-def configure_page_and_styles() -> None:
+def load_model_and_reports() -> dict[str, Any]:
+    """Memuat bundel model terbaik serta seluruh tabel laporan eksperimen UCI."""
+    if not MODEL_BUNDLE_PATH.exists():
+        raise FileNotFoundError(
+            f"Bundel model tidak ditemukan di {MODEL_BUNDLE_PATH}. "
+            "Jalankan `python src/train_and_evaluate.py` terlebih dahulu."
+        )
+    bundle = joblib.load(MODEL_BUNDLE_PATH)
+    benchmark_df = pd.read_csv(BENCHMARK_CSV_PATH) if BENCHMARK_CSV_PATH.exists() else pd.DataFrame()
+    mid_risk_df = pd.read_csv(MID_RISK_CSV_PATH) if MID_RISK_CSV_PATH.exists() else pd.DataFrame()
+    vif_df = pd.read_csv(VIF_CSV_PATH) if VIF_CSV_PATH.exists() else pd.DataFrame(bundle.get("vif_diagnostics", []))
+    acrfs_df = pd.read_csv(ACRFS_CSV_PATH) if ACRFS_CSV_PATH.exists() else pd.DataFrame(bundle.get("acrfs_ranking", []))
+    audit_summary = (
+        json.loads(AUDIT_JSON_PATH.read_text(encoding="utf-8"))
+        if AUDIT_JSON_PATH.exists()
+        else bundle.get("audit_summary", {})
+    )
+    return {
+        "bundle": bundle,
+        "benchmark_df": benchmark_df,
+        "mid_risk_df": mid_risk_df,
+        "vif_df": vif_df,
+        "acrfs_df": acrfs_df,
+        "audit_summary": audit_summary,
+    }
+
+
+def build_feature_row(
+    age: float,
+    systolic_bp: float,
+    diastolic_bp: float,
+    bs_mmol: float,
+    body_temp_f: float,
+    heart_rate: float,
+    feature_names: list[str],
+) -> tuple[pd.DataFrame, float, float]:
+    """Menyusun baris fitur masukan sesuai daftar fitur model aktif termasuk MAP & PulsePressure."""
+    map_val = (float(systolic_bp) + 2.0 * float(diastolic_bp)) / 3.0
+    pp_val = float(systolic_bp) - float(diastolic_bp)
+    full_record = {
+        "Age": float(age),
+        "SystolicBP": float(systolic_bp),
+        "DiastolicBP": float(diastolic_bp),
+        "BS": float(bs_mmol),
+        "BodyTemp": float(body_temp_f),
+        "HeartRate": float(heart_rate),
+        "MAP": map_val,
+        "PulsePressure": pp_val,
+    }
+    x_df = pd.DataFrame([{col: full_record[col] for col in feature_names}])
+    return x_df, map_val, pp_val
+
+
+def run_fktp_triage_inference(
+    bundle: dict[str, Any],
+    age: float,
+    systolic_bp: float,
+    diastolic_bp: float,
+    bs_mmol: float,
+    body_temp_f: float,
+    heart_rate: float,
+) -> dict[str, Any]:
+    """
+    Menjalankan alur inferensi FKTP lengkap:
+    1. Clinical Boundary Validation (CBV)
+    2. Rekayasa fitur hemodinamik (MAP & PulsePressure)
+    3. Prediksi probabilitas & kelas dengan ambang OOF terkalibrasi
+    4. Clinical Safety Net deterministik (PNPK POGI 2021)
+    5. Penjelasan kontribusi fitur lokal Exact Coalition Shapley
+    """
+    cbv = validate_patient_cbv(
+        systolic_bp=systolic_bp,
+        diastolic_bp=diastolic_bp,
+        heart_rate=heart_rate,
+        age=age,
+        bs_mmol=bs_mmol,
+        body_temp_f=body_temp_f,
+    )
+    if not cbv["is_valid"]:
+        return {"cbv": cbv, "status": "blocked"}
+
+    feature_names = list(bundle["feature_names"])
+    x_df, map_val, pp_val = build_feature_row(
+        age=age,
+        systolic_bp=systolic_bp,
+        diastolic_bp=diastolic_bp,
+        bs_mmol=bs_mmol,
+        body_temp_f=body_temp_f,
+        heart_rate=heart_rate,
+        feature_names=feature_names,
+    )
+
+    pipeline = bundle["pipeline"]
+    proba = pipeline.predict_proba(x_df)[0]
+    pred_class = int(pipeline.predict(x_df)[0])
+
+    safety_res = apply_clinical_safety_net(
+        pred_class=pred_class,
+        proba=proba,
+        systolic_bp=systolic_bp,
+        diastolic_bp=diastolic_bp,
+    )
+    risk_score_info = compute_composite_risk_details(
+        probs=proba,
+        systolic_bp=systolic_bp,
+        diastolic_bp=diastolic_bp,
+    )
+
+    xai_res = compute_local_feature_contributions(
+        pipeline=pipeline,
+        x_instance_df=x_df,
+        X_background_df=bundle["X_train_background"],
+        target_class=2,
+    )
+
+    return {
+        "status": "ok",
+        "cbv": cbv,
+        "x_df": x_df,
+        "map_val": map_val,
+        "pulse_pressure": pp_val,
+        "safety": safety_res,
+        "risk_score": risk_score_info,
+        "xai": xai_res,
+    }
+
+
+def generate_fktp_referral_summary_txt(
+    triage: dict[str, Any],
+    bundle: dict[str, Any],
+    age: float,
+    systolic_bp: float,
+    diastolic_bp: float,
+    bs_mgdl: float,
+    bs_mmol: float,
+    temp_c: float,
+    temp_f: float,
+    heart_rate: float,
+    patient_id: str = "ANC-FKTP-001",
+    timestamp_str: str | None = None,
+) -> str:
+    """Menyusun teks Surat Rujukan Ringkas / Ringkasan Triase FKTP siap tempel ke rekam medis."""
+    if triage.get("status") != "ok":
+        raise ValueError("Ringkasan rujukan hanya dapat dibuat untuk masukan pasien yang lolos CBV.")
+
+    ts = timestamp_str or datetime.now().strftime("%Y-%m-%d %H:%M:%S WIB")
+    safety = triage["safety"]
+    rs = triage["risk_score"]
+    xai = triage["xai"]
+    final_cls = int(safety["final_class"])
+    rec = FKTP_RECOMMENDATIONS[final_cls]
+    map_val = float(triage["map_val"])
+    pp_val = float(triage["pulse_pressure"])
+    map_note = "Waspada Perfusi (MAP >= 90 mmHg)" if map_val >= 90.0 else "Normotensif (MAP < 90 mmHg)"
+    sn_status = "AKTIF — ESKALASI KE HIGH RISK" if safety["safety_net_triggered"] else "TIDAK AKTIF (Konkordan / Normotensif)"
+
+    xai_pairs = sorted(
+        zip(xai["feature_names"], xai["feature_values"], xai["shap_values"]),
+        key=lambda item: abs(item[2]),
+        reverse=True,
+    )
+
+    lines = [
+        "========================================================================",
+        "RINGKASAN TRIASE & SURAT RUJUKAN RINGKAS SKRINING MATERNAL FKTP",
+        "Sistem Pendukung Keputusan Klinis: MATERNA-AI (Puskesmas / Klinik Pratama)",
+        "========================================================================",
+        f"Tanggal/Waktu Skrining : {ts}",
+        f"ID Pasien / Reg. KIA   : {patient_id}",
+        f"Model Aktif            : {bundle['model_name']} ({bundle['scenario_name']})",
+        f"Aturan Keputusan       : {bundle.get('decision_rule', 'oof_threshold')}",
+        "",
+        "[1] DATA TANDA VITAL & PARAMETER KLINIS PASIEN",
+        f"- Usia Ibu               : {float(age):.0f} tahun",
+        f"- Tekanan Darah (TD)     : {float(systolic_bp):.0f}/{float(diastolic_bp):.0f} mmHg",
+        f"- Mean Arterial Pressure : {map_val:.2f} mmHg [{map_note}]",
+        f"- Pulse Pressure (PP)    : {pp_val:.1f} mmHg",
+        f"- Glukosa Darah (BS)     : {float(bs_mgdl):.1f} mg/dL ({float(bs_mmol):.2f} mmol/L)",
+        f"- Suhu Tubuh             : {float(temp_c):.1f} °C ({float(temp_f):.2f} °F)",
+        f"- Denyut Nadi / Jantung  : {float(heart_rate):.0f} bpm",
+        "",
+        "[2] HASIL TRIASE & KALIBRASI PROBABILITAS",
+        f"- Strata Risiko Akhir    : {safety['final_label']} — {rec['title']}",
+        f"- Prediksi Awal Model ML : {safety['original_label']}",
+        f"- Skor Indeks Risiko     : {rs['final_risk_score']:.1f} / 100 (Skor ML Murni: {rs['raw_risk_score']:.1f} / 100)",
+        (
+            f"- Rincian Probabilitas   : Low Risk = {safety['probabilities']['Low Risk']*100:.1f}% | "
+            f"Mid Risk = {safety['probabilities']['Mid Risk']*100:.1f}% | "
+            f"High Risk = {safety['probabilities']['High Risk']*100:.1f}%"
+        ),
+        f"- Clinical Safety Net    : {sn_status}",
+        f"- Alasan Keputusan       : {safety['reason']}",
+        f"- Catatan Skor Risiko    : {rs['score_adjustment_note']}",
+    ]
+
+    if triage["cbv"]["warnings"]:
+        lines.append("- Peringatan Klinis CBV  : " + " | ".join(triage["cbv"]["warnings"]))
+
+    lines.extend(
+        [
+            "",
+            "[3] KONTRIBUSI FAKTOR LOKAL (EXACT COALITION SHAPLEY — P[HIGH RISK])",
+        ]
+    )
+    for fname, fval, sval in xai_pairs:
+        label_id = FEATURE_LABELS_ID.get(fname, fname)
+        lines.append(f"- {label_id:<38}: nilai={fval:.2f} | kontribusi={sval:+.4f}")
+
+    lines.extend(
+        [
+            "",
+            "[4] REKOMENDASI TINDAK LANJUT PRAKTIK FKTP (BUKU KIA & PNPK POGI 2021)",
+        ]
+    )
+    for idx, act in enumerate(rec["actions"], start=1):
+        lines.append(f"{idx}. {act}")
+
+    lines.extend(
+        [
+            "",
+            "CATATAN KLINIS: Dokumen ini merupakan alat bantu triase skrining awal ANC di FKTP",
+            "dan BUKAN pengganti diagnosis definitif dokter Sp.OG. Konfirmasi proteinuria dipstick",
+            "dan evaluasi klinis lanjutan wajib dilakukan sesuai kewenangan tenaga kesehatan.",
+            "========================================================================",
+        ]
+    )
+    return "\n".join(lines)
+
+
+def generate_fktp_referral_summary_csv(
+    triage: dict[str, Any],
+    bundle: dict[str, Any],
+    age: float,
+    systolic_bp: float,
+    diastolic_bp: float,
+    bs_mgdl: float,
+    bs_mmol: float,
+    temp_c: float,
+    temp_f: float,
+    heart_rate: float,
+    patient_id: str = "ANC-FKTP-001",
+    timestamp_str: str | None = None,
+) -> str:
+    """Menghasilkan ringkasan triase & rujukan FKTP dalam format CSV terstruktur (1 baris)."""
+    if triage.get("status") != "ok":
+        raise ValueError("Ringkasan CSV hanya dapat dibuat untuk masukan pasien yang lolos CBV.")
+
+    ts = timestamp_str or datetime.now().strftime("%Y-%m-%d %H:%M:%S WIB")
+    safety = triage["safety"]
+    rs = triage["risk_score"]
+    rec = FKTP_RECOMMENDATIONS[int(safety["final_class"])]
+
+    row_df = pd.DataFrame(
+        [
+            {
+                "Screening_Timestamp": ts,
+                "PatientID": patient_id,
+                "Model_Name": bundle["model_name"],
+                "Scenario_Name": bundle["scenario_name"],
+                "Age": round(float(age), 1),
+                "SystolicBP_mmHg": round(float(systolic_bp), 1),
+                "DiastolicBP_mmHg": round(float(diastolic_bp), 1),
+                "MAP_mmHg": round(float(triage["map_val"]), 2),
+                "PulsePressure_mmHg": round(float(triage["pulse_pressure"]), 1),
+                "BS_mgdl": round(float(bs_mgdl), 2),
+                "BS_mmol": round(float(bs_mmol), 4),
+                "BodyTemp_C": round(float(temp_c), 2),
+                "BodyTemp_F": round(float(temp_f), 2),
+                "HeartRate_bpm": round(float(heart_rate), 1),
+                "ML_Predicted_Label": safety["original_label"],
+                "Final_Triage_Label": safety["final_label"],
+                "Raw_Composite_Risk_Score": rs["raw_risk_score"],
+                "Composite_Risk_Score": rs["final_risk_score"],
+                "Score_Adjustment_Note": rs["score_adjustment_note"],
+                "Prob_Low_Risk": round(float(safety["probabilities"]["Low Risk"]), 4),
+                "Prob_Mid_Risk": round(float(safety["probabilities"]["Mid Risk"]), 4),
+                "Prob_High_Risk": round(float(safety["probabilities"]["High Risk"]), 4),
+                "Safety_Net_Triggered": bool(safety["safety_net_triggered"]),
+                "Safety_Net_Reason": safety["reason"],
+                "CBV_Warnings": " | ".join(triage["cbv"]["warnings"]),
+                "FKTP_Recommendations": " | ".join(rec["actions"]),
+            }
+        ]
+    )
+    return row_df.to_csv(index=False)
+
+
+def get_anc_batch_template_df() -> pd.DataFrame:
+    """Menyediakan template contoh 5 pasien Poli KIA FKTP untuk mode skrining kolektif (Batch CSV)."""
+    return pd.DataFrame(
+        [
+            {
+                "PatientID": "KIA-001",
+                "Age": 25,
+                "SystolicBP": 110,
+                "DiastolicBP": 70,
+                "BS_mgdl": 108.0,
+                "BodyTemp_C": 36.7,
+                "HeartRate": 76,
+            },
+            {
+                "PatientID": "KIA-002",
+                "Age": 24,
+                "SystolicBP": 120,
+                "DiastolicBP": 80,
+                "BS_mgdl": 126.0,
+                "BodyTemp_C": 37.8,
+                "HeartRate": 80,
+            },
+            {
+                "PatientID": "KIA-003",
+                "Age": 33,
+                "SystolicBP": 130,
+                "DiastolicBP": 85,
+                "BS_mgdl": 216.0,
+                "BodyTemp_C": 37.1,
+                "HeartRate": 86,
+            },
+            {
+                "PatientID": "KIA-004",
+                "Age": 22,
+                "SystolicBP": 142,
+                "DiastolicBP": 82,
+                "BS_mgdl": 108.0,
+                "BodyTemp_C": 36.6,
+                "HeartRate": 74,
+            },
+            {
+                "PatientID": "KIA-005",
+                "Age": 14,
+                "SystolicBP": 115,
+                "DiastolicBP": 75,
+                "BS_mgdl": 105.0,
+                "BodyTemp_C": 36.7,
+                "HeartRate": 80,
+            },
+        ]
+    )
+
+
+def get_anc_batch_template_csv() -> str:
+    """Mengembalikan string CSV template 5 pasien Poli KIA FKTP."""
+    return get_anc_batch_template_df().to_csv(index=False)
+
+
+def _extract_numeric_field(row: pd.Series, col_name: str) -> float | None:
+    if col_name not in row.index:
+        return None
+    val = pd.to_numeric(row[col_name], errors="coerce")
+    if pd.isna(val) or not np.isfinite(float(val)):
+        return None
+    return float(val)
+
+
+def process_batch_anc_dataframe(
+    df_input: pd.DataFrame,
+    bundle: dict[str, Any],
+) -> pd.DataFrame:
+    """
+    Memproses unggahan kolektif Poli KIA (Batch CSV) secara tangguh:
+    - Mendukung otomatis kolom FKTP (`BS_mgdl`, `BodyTemp_C`) maupun UCI (`BS`, `BodyTemp`).
+    - Menjalankan validasi CBV per baris dan menandai anomali tanpa menghentikan seluruh batch.
+    - Menghitung MAP & PulsePressure, inferensi model, serta Clinical Safety Net PNPK POGI 2021.
+    """
+    if df_input.empty:
+        raise ValueError("Berkas CSV Poli KIA kosong; tidak ada baris pasien untuk diproses.")
+
+    feature_names = list(bundle["feature_names"])
+    pipeline = bundle["pipeline"]
+    out_rows: list[dict[str, Any]] = []
+
+    for idx, (_, row) in enumerate(df_input.iterrows(), start=1):
+        pid_raw = row["PatientID"] if "PatientID" in df_input.columns and pd.notna(row["PatientID"]) else f"ANC-{idx:03d}"
+        patient_id = str(pid_raw).strip() or f"ANC-{idx:03d}"
+
+        age_val = _extract_numeric_field(row, "Age")
+        sbp_val = _extract_numeric_field(row, "SystolicBP")
+        dbp_val = _extract_numeric_field(row, "DiastolicBP")
+        hr_val = _extract_numeric_field(row, "HeartRate")
+
+        bs_mgdl = _extract_numeric_field(row, "BS_mgdl")
+        bs_mmol = _extract_numeric_field(row, "BS")
+        if bs_mmol is None and bs_mgdl is not None:
+            bs_mmol = convert_glucose_mgdl_to_mmol(bs_mgdl) if bs_mgdl > 0.0 else bs_mgdl
+        elif bs_mgdl is None and bs_mmol is not None:
+            bs_mgdl = convert_glucose_mmol_to_mgdl(bs_mmol) if bs_mmol > 0.0 else bs_mmol
+
+        temp_c = _extract_numeric_field(row, "BodyTemp_C")
+        temp_f = _extract_numeric_field(row, "BodyTemp")
+        if temp_f is None and temp_c is not None:
+            temp_f = convert_temp_c_to_f(temp_c)
+        elif temp_c is None and temp_f is not None:
+            temp_c = convert_temp_f_to_c(temp_f)
+
+        missing_fields = [
+            name
+            for name, val in [
+                ("Age", age_val),
+                ("SystolicBP", sbp_val),
+                ("DiastolicBP", dbp_val),
+                ("BS/BS_mgdl", bs_mmol),
+                ("BodyTemp/BodyTemp_C", temp_f),
+                ("HeartRate", hr_val),
+            ]
+            if val is None
+        ]
+
+        map_val = (
+            round((sbp_val + 2.0 * dbp_val) / 3.0, 2)
+            if (sbp_val is not None and dbp_val is not None)
+            else np.nan
+        )
+        pp_val = (
+            round(sbp_val - dbp_val, 1)
+            if (sbp_val is not None and dbp_val is not None)
+            else np.nan
+        )
+
+        if missing_fields:
+            out_rows.append(
+                {
+                    "PatientID": patient_id,
+                    "Age": age_val,
+                    "SystolicBP": sbp_val,
+                    "DiastolicBP": dbp_val,
+                    "MAP_mmHg": map_val,
+                    "PulsePressure_mmHg": pp_val,
+                    "BS_mgdl": round(bs_mgdl, 1) if bs_mgdl is not None else np.nan,
+                    "BS": round(bs_mmol, 3) if bs_mmol is not None else np.nan,
+                    "BodyTemp_C": round(temp_c, 2) if temp_c is not None else np.nan,
+                    "BodyTemp": round(temp_f, 2) if temp_f is not None else np.nan,
+                    "HeartRate": hr_val,
+                    "Is_Valid": False,
+                    "Validation_Status": "ANOMALI INPUT / DATA KOSONG",
+                    "Validation_Notes": f"Kolom kosong atau non-numerik: {', '.join(missing_fields)}",
+                    "ML_Predicted_Label": "TIDAK DIPROSES",
+                    "Final_Triage_Label": "ANOMALI INPUT",
+                    "Raw_Risk_Score_0_100": np.nan,
+                    "Risk_Score_0_100": np.nan,
+                    "Risk_Score_Note": "-",
+                    "Prob_Low_Risk": np.nan,
+                    "Prob_Mid_Risk": np.nan,
+                    "Prob_High_Risk": np.nan,
+                    "Safety_Net_Triggered": False,
+                    "Safety_Net_Reason": "-",
+                    "Recommended_Action": "Lengkapi dan verifikasi ulang pengukuran tanda vital pasien.",
+                }
+            )
+            continue
+
+        cbv = validate_patient_cbv(
+            systolic_bp=sbp_val,
+            diastolic_bp=dbp_val,
+            heart_rate=hr_val,
+            age=age_val,
+            bs_mmol=bs_mmol,
+            body_temp_f=temp_f,
+        )
+
+        if not cbv["is_valid"]:
+            out_rows.append(
+                {
+                    "PatientID": patient_id,
+                    "Age": age_val,
+                    "SystolicBP": sbp_val,
+                    "DiastolicBP": dbp_val,
+                    "MAP_mmHg": map_val,
+                    "PulsePressure_mmHg": pp_val,
+                    "BS_mgdl": round(bs_mgdl, 1),
+                    "BS": round(bs_mmol, 3),
+                    "BodyTemp_C": round(temp_c, 2),
+                    "BodyTemp": round(temp_f, 2),
+                    "HeartRate": hr_val,
+                    "Is_Valid": False,
+                    "Validation_Status": "ANOMALI FISIOLOGIS (CBV)",
+                    "Validation_Notes": " | ".join(cbv["errors"]),
+                    "ML_Predicted_Label": "DIBLOKIR CBV",
+                    "Final_Triage_Label": "ANOMALI INPUT",
+                    "Raw_Risk_Score_0_100": np.nan,
+                    "Risk_Score_0_100": np.nan,
+                    "Risk_Score_Note": "-",
+                    "Prob_Low_Risk": np.nan,
+                    "Prob_Mid_Risk": np.nan,
+                    "Prob_High_Risk": np.nan,
+                    "Safety_Net_Triggered": False,
+                    "Safety_Net_Reason": "-",
+                    "Recommended_Action": "Ukur ulang tanda vital pasien sesuai batas fisiologis klinis.",
+                }
+            )
+            continue
+
+        x_df, _, _ = build_feature_row(
+            age=age_val,
+            systolic_bp=sbp_val,
+            diastolic_bp=dbp_val,
+            bs_mmol=bs_mmol,
+            body_temp_f=temp_f,
+            heart_rate=hr_val,
+            feature_names=feature_names,
+        )
+        proba = pipeline.predict_proba(x_df)[0]
+        pred_cls = int(pipeline.predict(x_df)[0])
+        safety = apply_clinical_safety_net(
+            pred_class=pred_cls,
+            proba=proba,
+            systolic_bp=sbp_val,
+            diastolic_bp=dbp_val,
+        )
+        rs_batch = compute_composite_risk_details(
+            probs=proba,
+            systolic_bp=sbp_val,
+            diastolic_bp=dbp_val,
+        )
+        rec_first = FKTP_RECOMMENDATIONS[int(safety["final_class"])]["actions"][0]
+        val_status = "VALID (PERHATIAN USIA EKSTREM)" if cbv["warnings"] else "VALID"
+        val_notes = " | ".join(cbv["warnings"]) if cbv["warnings"] else "Lolos CBV"
+
+        out_rows.append(
+            {
+                "PatientID": patient_id,
+                "Age": age_val,
+                "SystolicBP": sbp_val,
+                "DiastolicBP": dbp_val,
+                "MAP_mmHg": map_val,
+                "PulsePressure_mmHg": pp_val,
+                "BS_mgdl": round(bs_mgdl, 1),
+                "BS": round(bs_mmol, 3),
+                "BodyTemp_C": round(temp_c, 2),
+                "BodyTemp": round(temp_f, 2),
+                "HeartRate": hr_val,
+                "Is_Valid": True,
+                "Validation_Status": val_status,
+                "Validation_Notes": val_notes,
+                "ML_Predicted_Label": safety["original_label"],
+                "Final_Triage_Label": safety["final_label"],
+                "Raw_Risk_Score_0_100": rs_batch["raw_risk_score"],
+                "Risk_Score_0_100": rs_batch["final_risk_score"],
+                "Risk_Score_Note": rs_batch["score_adjustment_note"],
+                "Prob_Low_Risk": round(float(safety["probabilities"]["Low Risk"]), 4),
+                "Prob_Mid_Risk": round(float(safety["probabilities"]["Mid Risk"]), 4),
+                "Prob_High_Risk": round(float(safety["probabilities"]["High Risk"]), 4),
+                "Safety_Net_Triggered": bool(safety["safety_net_triggered"]),
+                "Safety_Net_Reason": safety["reason"],
+                "Recommended_Action": rec_first,
+            }
+        )
+
+    return pd.DataFrame(out_rows)
+
+
+def _render_xai_bar_chart(xai_res: dict[str, Any]) -> plt.Figure:
+    names = [FEATURE_LABELS_ID.get(f, f) for f in xai_res["feature_names"]]
+    vals = np.array(xai_res["shap_values"], dtype=float)
+    raw_feats = xai_res["feature_values"]
+
+    order = np.argsort(np.abs(vals))
+    names_ord = [names[i] for i in order]
+    vals_ord = vals[order]
+    raw_ord = [raw_feats[i] for i in order]
+
+    colors = ["#DC2626" if v > 0 else "#0D9488" for v in vals_ord]
+    fig, ax = plt.subplots(figsize=(8.0, 4.2))
+    bars = ax.barh(names_ord, vals_ord, color=colors, edgecolor="#1E293B", linewidth=0.6)
+    ax.axvline(0.0, color="#334155", linewidth=1.1)
+
+    max_abs = max(float(np.max(np.abs(vals_ord))), 0.05)
+    ax.set_xlim(-max_abs * 1.38, max_abs * 1.38)
+    ax.set_xlabel("Kontribusi Shapley Lokal terhadap Probabilitas High Risk", fontsize=9.5, fontweight="bold")
+    ax.set_title(
+        f"Penjelasan Lokal Pasien | Base={xai_res['base_value']:.3f} -> "
+        f"P(High Risk)={xai_res['predicted_prob']:.3f}",
+        fontsize=10.5,
+        fontweight="bold",
+    )
+    ax.grid(axis="x", linestyle="--", alpha=0.35)
+
+    for bar, v, raw_v in zip(bars, vals_ord, raw_ord):
+        ha = "left" if v >= 0 else "right"
+        offset = max_abs * 0.03 if v >= 0 else -max_abs * 0.03
+        ax.text(
+            v + offset,
+            bar.get_y() + bar.get_height() / 2.0,
+            f"{v:+.4f} (nilai={raw_v:.2f})",
+            va="center",
+            ha=ha,
+            fontsize=8.3,
+            color="#0F172A",
+        )
+
+    plt.tight_layout()
+    return fig
+
+
+def _init_session_defaults() -> None:
+    defaults = {
+        "inp_patient_id": "ANC-FKTP-001",
+        "inp_age": 26,
+        "inp_sbp": 115,
+        "inp_dbp": 75,
+        "inp_hr": 78,
+        "bs_unit": "mg/dL (Standar FKTP Indonesia)",
+        "inp_bs_mgdl": 108.0,
+        "inp_bs_mmol": 6.0,
+        "temp_unit": "°C (Termometer Klinis Indonesia)",
+        "inp_temp_c": 36.7,
+        "inp_temp_f": 98.06,
+    }
+    for k, v in defaults.items():
+        if k not in st.session_state:
+            st.session_state[k] = v
+
+
+def _apply_preset(patient_id: str, age: int, sbp: int, dbp: int, bs_mgdl: float, temp_c: float, hr: int) -> None:
+    st.session_state["inp_patient_id"] = patient_id
+    st.session_state["inp_age"] = age
+    st.session_state["inp_sbp"] = sbp
+    st.session_state["inp_dbp"] = dbp
+    st.session_state["inp_hr"] = hr
+    st.session_state["bs_unit"] = "mg/dL (Standar FKTP Indonesia)"
+    st.session_state["inp_bs_mgdl"] = bs_mgdl
+    st.session_state["inp_bs_mmol"] = round(convert_glucose_mgdl_to_mmol(bs_mgdl), 2)
+    st.session_state["temp_unit"] = "°C (Termometer Klinis Indonesia)"
+    st.session_state["inp_temp_c"] = temp_c
+    st.session_state["inp_temp_f"] = round(convert_temp_c_to_f(temp_c), 2)
+
+
+def main() -> None:
     st.set_page_config(
-        page_title="MATERNA-AI: Preeclampsia CDSS",
+        page_title="MATERNA-AI FKTP — Skrining Awal Risiko Maternal",
         page_icon="🩺",
         layout="wide",
         initial_sidebar_state="expanded",
     )
+    st.markdown(STATIC_CSS, unsafe_allow_html=True)
+    _init_session_defaults()
 
-    st.markdown(
-        """
-        <style>
-        /* =====================================================================
-           MATERNA-AI DARK CLINICAL THEME (Dominan Hitam / Dark Navy Medis)
-           Primary Background : #0E1117
-           Secondary / Cards  : #161B22 & #1A2332
-           Primary Accent     : #00D2BA (Medical Teal)
-           Typography         : #FFFFFF & #E6EDF3 (High Contrast)
-           ===================================================================== */
+    artifacts = load_model_and_reports()
+    bundle = artifacts["bundle"]
+    benchmark_df = artifacts["benchmark_df"]
+    mid_risk_df = artifacts["mid_risk_df"]
+    vif_df = artifacts["vif_df"]
+    acrfs_df = artifacts["acrfs_df"]
+    audit_summary = artifacts["audit_summary"]
+    best_metrics = bundle["metrics"]
 
-        /* 1. Background Utama & Header */
-        html, body, .stApp, [data-testid="stAppViewContainer"], section.main {
-            background-color: #0E1117 !important;
-            color: #E6EDF3 !important;
-        }
-        header[data-testid="stHeader"] {
-            background-color: rgba(14, 17, 23, 0.88) !important;
-            border-bottom: 1px solid #21262D;
-        }
-
-        /* 2. Tipografi Global Kontras Tinggi (Mencegah Invisible Text) */
-        h1, h2, h3, h4, h5, h6,
-        .stMarkdown h1, .stMarkdown h2, .stMarkdown h3, .stMarkdown h4 {
-            color: #FFFFFF !important;
-            font-weight: 700 !important;
-            letter-spacing: -0.2px;
-        }
-        p, span, li, label, div[data-testid="stMarkdownContainer"] p,
-        div[data-testid="stMarkdownContainer"] li,
-        div[data-testid="stCaptionContainer"] {
-            color: #E6EDF3 !important;
-        }
-        code {
-            background-color: #1F2937 !important;
-            color: #5EEAD4 !important;
-            padding: 0.15rem 0.4rem !important;
-            border-radius: 5px !important;
-            border: 1px solid #374151 !important;
-        }
-        hr {
-            border-color: #26334D !important;
-        }
-
-        /* 3. Sidebar Dark Navy Medis */
-        section[data-testid="stSidebar"] {
-            background: linear-gradient(180deg, #111827 0%, #161B22 100%) !important;
-            border-right: 1px solid #26334D !important;
-        }
-        section[data-testid="stSidebar"] * {
-            color: #F3F4F6 !important;
-        }
-        section[data-testid="stSidebar"] .stRadio label {
-            padding: 8px 10px;
-            border-radius: 8px;
-            transition: all 0.2s ease-in-out;
-        }
-        section[data-testid="stSidebar"] .stRadio label:hover {
-            background: rgba(0, 210, 186, 0.16) !important;
-        }
-
-        /* 4. Banner Header Utama CDSS */
-        .cdss-banner {
-            background: linear-gradient(135deg, #162032 0%, #0F3D3E 100%) !important;
-            color: #FFFFFF !important;
-            padding: 1.5rem 1.8rem;
-            border-radius: 14px;
-            border: 1px solid #1E3A5F;
-            border-left: 6px solid #00D2BA;
-            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-            margin-bottom: 1.3rem;
-        }
-        .cdss-banner h1 {
-            margin: 0;
-            font-size: 1.78rem;
-            font-weight: 800;
-            color: #FFFFFF !important;
-        }
-        .cdss-banner p {
-            margin: 0.45rem 0 0 0;
-            font-size: 0.98rem;
-            color: #CBD5E1 !important;
-            line-height: 1.55;
-        }
-
-        /* 5. Kartu KPI Custom (.kpi-card) & Native st.metric */
-        .kpi-card {
-            background: linear-gradient(180deg, #161B22 0%, #1A2332 100%) !important;
-            border-radius: 12px;
-            padding: 1.2rem 1.3rem;
-            border: 1px solid #2A364F;
-            border-top: 4px solid #00D2BA;
-            box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
-            text-align: left;
-            height: 100%;
-        }
-        .kpi-card .kpi-label {
-            font-size: 0.82rem;
-            font-weight: 700;
-            text-transform: uppercase;
-            color: #94A3B8 !important;
-            letter-spacing: 0.6px;
-        }
-        .kpi-card .kpi-value {
-            font-size: 1.9rem;
-            font-weight: 800;
-            color: #FFFFFF !important;
-            margin: 0.3rem 0;
-        }
-        .kpi-card .kpi-sub {
-            font-size: 0.82rem;
-            font-weight: 600;
-            color: #00D2BA !important;
-        }
-        div[data-testid="stMetric"] {
-            background-color: #161B22 !important;
-            border: 1px solid #2A364F !important;
-            border-left: 4px solid #00D2BA !important;
-            padding: 0.95rem 1.15rem !important;
-            border-radius: 10px !important;
-            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3) !important;
-        }
-        div[data-testid="stMetricLabel"] * {
-            color: #94A3B8 !important;
-            font-weight: 600 !important;
-        }
-        div[data-testid="stMetricValue"] * {
-            color: #FFFFFF !important;
-            font-weight: 800 !important;
-        }
-        div[data-testid="stMetricDelta"] * {
-            color: #00D2BA !important;
-        }
-
-        /* 6. Kartu Arsitektur Dual-Engine (.tier-box) */
-        .tier-box {
-            background-color: #161B22 !important;
-            border-radius: 12px;
-            padding: 1.35rem 1.5rem;
-            border: 1px solid #2A364F;
-            box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
-            color: #E6EDF3 !important;
-            height: 100%;
-        }
-        .tier-box h4 {
-            color: #00D2BA !important;
-            margin-top: 0 !important;
-            margin-bottom: 0.6rem !important;
-        }
-        .tier-box p, .tier-box li, .tier-box b {
-            color: #E6EDF3 !important;
-        }
-        .tier-box-t1 {
-            border-left: 6px solid #00D2BA !important;
-        }
-        .tier-box-t2 {
-            border-left: 6px solid #38BDF8 !important;
-        }
-
-        /* 7. Kotak Penafian Hukum / Medical Disclaimer & Kotak Profil Mahasiswa */
-        .disclaimer-box {
-            background-color: #1F2937 !important;
-            background: linear-gradient(135deg, #1F2421 0%, #162032 100%) !important;
-            border: 1px solid #F59E0B !important;
-            border-left: 6px solid #F59E0B !important;
-            padding: 1.25rem 1.5rem;
-            border-radius: 12px;
-            color: #F3F4F6 !important;
-            box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
-            margin-bottom: 1.3rem;
-        }
-        .disclaimer-box h4 {
-            color: #FDE68A !important;
-            margin-top: 0 !important;
-            margin-bottom: 0.55rem !important;
-            font-weight: 800 !important;
-        }
-        .disclaimer-box p, .disclaimer-box b, .disclaimer-box i {
-            color: #FDE68A !important;
-            line-height: 1.6;
-        }
-        .profile-card {
-            background: linear-gradient(180deg, #162032 0%, #1F2937 100%) !important;
-            border: 1px solid #334155 !important;
-            border-top: 4px solid #00D2BA !important;
-            border-radius: 12px;
-            padding: 1.25rem 1.4rem;
-            box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
-            color: #F3F4F6 !important;
-        }
-
-        /* 8. Badge Status Hemodinamik MAP & Banner Risiko */
-        .map-badge-normal {
-            display: inline-block;
-            background-color: rgba(16, 185, 129, 0.16) !important;
-            color: #6EE7B7 !important;
-            border: 1px solid #10B981 !important;
-            padding: 0.6rem 1.0rem;
-            border-radius: 10px;
-            font-weight: 700;
-            font-size: 0.93rem;
-        }
-        .map-badge-warn {
-            display: inline-block;
-            background-color: rgba(239, 68, 68, 0.18) !important;
-            color: #FCA5A5 !important;
-            border: 1px solid #EF4444 !important;
-            padding: 0.6rem 1.0rem;
-            border-radius: 10px;
-            font-weight: 700;
-            font-size: 0.93rem;
-        }
-        .risk-banner-low {
-            background-color: rgba(16, 185, 129, 0.15) !important;
-            border: 1px solid #10B981 !important;
-            border-left: 6px solid #10B981 !important;
-            padding: 1.1rem 1.4rem;
-            border-radius: 10px;
-            color: #A7F3D0 !important;
-            margin-bottom: 1rem;
-        }
-        .risk-banner-mod {
-            background-color: rgba(245, 158, 11, 0.16) !important;
-            border: 1px solid #F59E0B !important;
-            border-left: 6px solid #F59E0B !important;
-            padding: 1.1rem 1.4rem;
-            border-radius: 10px;
-            color: #FDE68A !important;
-            margin-bottom: 1rem;
-        }
-        .risk-banner-high {
-            background-color: rgba(239, 68, 68, 0.18) !important;
-            border: 1px solid #EF4444 !important;
-            border-left: 6px solid #EF4444 !important;
-            padding: 1.1rem 1.4rem;
-            border-radius: 10px;
-            color: #FECACA !important;
-            margin-bottom: 1rem;
-        }
-
-        /* 9. Tabel (st.dataframe & Markdown Table), Form Input, Tabs, & Tombol */
-        div[data-testid="stDataFrame"] {
-            background-color: #161B22 !important;
-            border: 1px solid #2A364F !important;
-            border-radius: 10px !important;
-            padding: 4px !important;
-        }
-        .stMarkdown table {
-            width: 100%;
-            border-collapse: collapse;
-            background-color: #161B22 !important;
-            border-radius: 8px;
-            overflow: hidden;
-            border: 1px solid #2A364F !important;
-        }
-        .stMarkdown th {
-            background-color: #1E293B !important;
-            color: #00D2BA !important;
-            font-weight: 700 !important;
-            padding: 10px 14px !important;
-            border-bottom: 1px solid #334155 !important;
-        }
-        .stMarkdown td {
-            color: #E6EDF3 !important;
-            padding: 9px 14px !important;
-            border-bottom: 1px solid #21262D !important;
-        }
-        div[data-baseweb="input"] > div,
-        div[data-baseweb="select"] > div,
-        div[data-testid="stNumberInputContainer"] {
-            background-color: #161B22 !important;
-            border-color: #30363D !important;
-            color: #FFFFFF !important;
-            border-radius: 8px !important;
-        }
-        input {
-            color: #FFFFFF !important;
-        }
-        div[data-testid="stExpander"] {
-            background-color: #161B22 !important;
-            border: 1px solid #2A364F !important;
-            border-radius: 10px !important;
-        }
-        .stTabs [data-baseweb="tab-list"] {
-            gap: 8px;
-            background-color: #161B22;
-            padding: 6px 8px;
-            border-radius: 10px;
-            border: 1px solid #2A364F;
-        }
-        .stTabs [data-baseweb="tab"] {
-            color: #94A3B8 !important;
-            font-weight: 600;
-            border-radius: 6px;
-            padding: 8px 14px;
-        }
-        .stTabs [aria-selected="true"] {
-            background-color: rgba(0, 210, 186, 0.18) !important;
-            color: #00D2BA !important;
-            border-bottom: 2px solid #00D2BA !important;
-        }
-        .stButton > button, .stDownloadButton > button {
-            background: linear-gradient(135deg, #00D2BA 0%, #0D9488 100%) !important;
-            color: #081C15 !important;
-            font-weight: 800 !important;
-            border: none !important;
-            border-radius: 10px !important;
-            padding: 0.65rem 1.25rem !important;
-            box-shadow: 0 4px 14px rgba(0, 210, 186, 0.28) !important;
-            transition: all 0.2s ease-in-out !important;
-        }
-        .stButton > button:hover, .stDownloadButton > button:hover {
-            transform: translateY(-1px);
-            box-shadow: 0 6px 20px rgba(0, 210, 186, 0.42) !important;
-            color: #000000 !important;
-        }
-        </style>
-        """,
-        unsafe_allow_html=True,
+    # Sidebar Ringkasan Model & Audit
+    st.sidebar.title("MATERNA-AI (FKTP CDSS)")
+    st.sidebar.caption("Triase Skrining ANC Awal — Bidan & Dokter Umum Puskesmas / Klinik Pratama")
+    st.sidebar.markdown("---")
+    st.sidebar.markdown("**Model Aktif Terkalibrasi**")
+    st.sidebar.info(
+        f"Algoritma: **{bundle['model_name']}**\n\n"
+        f"Skenario: **{bundle['scenario_name']}**\n\n"
+        f"Fitur ({len(bundle['feature_names'])}): `{', '.join(bundle['feature_names'])}`\n\n"
+        f"- Test Accuracy: **{best_metrics['Test_Accuracy']*100:.2f}%**\n"
+        f"- Test F1-Macro: **{best_metrics['Test_F1_Macro']:.4f}**\n"
+        f"- Recall Mid Risk: **{best_metrics.get('Recall_Mid_Risk', 0.0)*100:.2f}%**\n"
+        f"- Recall High Risk: **{best_metrics['Recall_High_Risk']*100:.2f}%**\n"
+        f"- Multiclass Brier: **{best_metrics.get('Multiclass_Brier_Score', 0.0):.4f}**\n"
+        f"- Multiclass ECE: **{best_metrics.get('Multiclass_ECE', 0.0):.4f}**\n"
+        f"- ECE High Risk: **{best_metrics['ECE_High_Risk']:.4f}**"
+    )
+    st.sidebar.markdown("**Integritas Data UCI**")
+    st.sidebar.write(
+        f"- Mentah: `{audit_summary.get('raw_rows', 1014)}` baris\n"
+        f"- Duplikat dihapus: `{audit_summary.get('duplicate_rows_removed', 562)}` baris\n"
+        f"- Anomali CBV dihapus: `{audit_summary.get('cbv_invalid_hr_count', 1)}` baris\n"
+        f"- Bersih akhir: `{audit_summary.get('clean_rows', 451)}` baris (Train 360 / Test 91)"
     )
 
-
-# ==============================================================================
-# 2. FUNGSI PEMUATAN MODEL & DATA DENGAN CACHING (@st.cache_resource / @st.cache_data)
-# ==============================================================================
-@st.cache_resource(show_spinner="Memuat mesin prediktif MATERNA-AI (Dual-Engine Tier 1 & Tier 2)...")
-def load_model_bundle() -> Dict[str, Any]:
-    """
-    Memuat bundle model serial dari `models/best_model.joblib` beserta model pendukung.
-    Mendukung baik format dictionary bundle (`model`, `scaler`, `selected_features`)
-    maupun objek `sklearn.pipeline.Pipeline` terintegrasi.
-    """
-    best_model_path = MODELS_DIR / "best_model.joblib"
-    if not best_model_path.exists():
-        return {
-            "available": False,
-            "error": f"File model utama tidak ditemukan di `{best_model_path}`.",
-        }
-
-    try:
-        raw_loaded = joblib.load(best_model_path)
-        if isinstance(raw_loaded, dict):
-            primary_model = raw_loaded.get("model")
-            scaler = raw_loaded.get("scaler")
-            selected_features = list(raw_loaded.get("selected_features", ALL_FEATURES))
-        else:
-            primary_model = raw_loaded
-            scaler = getattr(raw_loaded, "named_steps", {}).get("scaler", None)
-            selected_features = list(ALL_FEATURES)
-
-        tier1_path = MODELS_DIR / "tier1_best_model.joblib"
-        tier1_model = joblib.load(tier1_path) if tier1_path.exists() else primary_model
-        tier1_scaler = getattr(tier1_model, "named_steps", {}).get("scaler", None)
-
-        subtype_path = MODELS_DIR / "subtype_multiclass_model.joblib"
-        subtype_model = joblib.load(subtype_path) if subtype_path.exists() else None
-
-        tier1_sub_path = MODELS_DIR / "tier1_subtype_model.joblib"
-        tier1_subtype_model = joblib.load(tier1_sub_path) if tier1_sub_path.exists() else None
-
-        bg_path = MODELS_DIR / "xai_background.joblib"
-        bg_df = joblib.load(bg_path) if bg_path.exists() else None
-
-        return {
-            "available": True,
-            "model": primary_model,
-            "scaler": scaler,
-            "selected_features": selected_features,
-            "tier1_model": tier1_model,
-            "tier1_scaler": tier1_scaler,
-            "tier1_features": list(TIER1_ENGINE_FEATURES),
-            "subtype_model": subtype_model,
-            "tier1_subtype_model": tier1_subtype_model,
-            "bg_df": bg_df,
-        }
-    except Exception as exc:
-        return {
-            "available": False,
-            "error": f"Gagal memuat bundle model: {exc}",
-        }
-
-
-@st.cache_data(show_spinner=False)
-def load_csv_safe(file_path_str: str) -> Optional[pd.DataFrame]:
-    """Membaca file CSV secara aman dengan caching."""
-    path = Path(file_path_str)
-    if not path.exists():
-        return None
-    try:
-        return pd.read_csv(path)
-    except Exception:
-        return None
-
-
-@st.cache_data(show_spinner=False)
-def load_json_safe(file_path_str: str) -> Dict[str, Any]:
-    """Membaca file JSON secara aman dengan caching."""
-    path = Path(file_path_str)
-    if not path.exists():
-        return {}
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except Exception:
-        return {}
-
-
-def display_report_image(
-    candidate_filenames: List[str],
-    caption: str,
-) -> None:
-    """
-    Menampilkan gambar evaluasi dari folder `reports/` (atau fallback `report/figures/`)
-    dengan penanganan file missing (exception handling) yang aman tanpa membuat aplikasi crash.
-    """
-    search_dirs = [REPORTS_DIR, LEGACY_FIGURES_DIR]
-    for fname in candidate_filenames:
-        for folder in search_dirs:
-            candidate_path = folder / fname
-            if candidate_path.exists():
-                try:
-                    st.image(str(candidate_path), caption=caption, use_container_width=True)
-                    return
-                except Exception as exc:
-                    st.warning(f"⚠️ Gagal merender gambar `{candidate_path.name}`: {exc}")
-                    return
-
-    st.warning(
-        f"⚠️ File visualisasi belum ditemukan di folder `reports/` "
-        f"(mencari: `{', '.join(candidate_filenames)}`). "
-        f"Silakan jalankan notebook evaluasi atau `python generate_notebook.py --notebook-only`."
-    )
-
-
-def standardize_and_infer(
-    input_df: pd.DataFrame,
-    model_obj: Any,
-    scaler_obj: Optional[Any],
-    feature_cols: List[str],
-) -> Tuple[int, float, Optional[ pd.DataFrame ]]:
-    """
-    Melakukan standardisasi fitur menggunakan scaler dari bundle model dan
-    menjalankan inferensi kelas serta probabilitas (`predict_proba`).
-    """
-    aligned_df = input_df[feature_cols].copy()
-
-    # Buat representasi terstandardisasi dari scaler bundle untuk transparansi audit
-    standardized_df: Optional[pd.DataFrame] = None
-    if scaler_obj is not None:
-        try:
-            imputer_step = getattr(model_obj, "named_steps", {}).get("imputer", None)
-            arr_for_scale = imputer_step.transform(aligned_df) if imputer_step is not None else aligned_df.values
-            scaled_vals = scaler_obj.transform(arr_for_scale)
-            standardized_df = pd.DataFrame(scaled_vals, columns=feature_cols)
-        except Exception:
-            standardized_df = None
-
-    # Apabila model adalah Pipeline sklearn, pipeline otomatis mengeksekusi imputer + scaler + classifier.
-    # Apabila model adalah estimator mandiri dengan scaler terpisah di dalam bundle dict, gunakan hasil transformasi scaler.
-    is_pipeline = hasattr(model_obj, "named_steps")
-    if (not is_pipeline) and (standardized_df is not None):
-        pred_class = int(model_obj.predict(standardized_df)[0])
-        pred_prob = float(model_obj.predict_proba(standardized_df)[0, 1])
-    else:
-        pred_class = int(model_obj.predict(aligned_df)[0])
-        pred_prob = float(model_obj.predict_proba(aligned_df)[0, 1])
-
-    return pred_class, pred_prob, standardized_df
-
-
-# ==============================================================================
-# 3. RENDERER TIAP HALAMAN NAVIGASI
-# ==============================================================================
-def render_page_1_overview(
-    df_clinical: Optional[pd.DataFrame],
-    eval_df: Optional[pd.DataFrame],
-    metrics_summary: Dict[str, Any],
-) -> None:
+    # Header Utama
     st.markdown(
         """
-        <div class="cdss-banner">
-            <h1>🩺 MATERNA-AI: Multi-Tier Clinical Decision Support System</h1>
+        <div class="fktp-header">
+            <h1>MATERNA-AI: Sistem Bantu Triase Skrining Dini Risiko Maternal di FKTP</h1>
             <p>
-                Sistem Pendukung Keputusan Klinis Bertingkat untuk Deteksi Dini Preeklamsia,
-                Pemantauan Trajektori Hemodinamik Antenatal Care (ANC), & Stratifikasi Risiko Berbasis Pedoman PNPK POGI
+                Dikembangkan khusus untuk <b>Bidan dan Dokter Umum di Puskesmas &amp; Klinik Pratama (FKTP)</b>
+                menggunakan dataset autentik <i>UCI Maternal Health Risk</i> (zero data leakage),
+                rekayasa hemodinamik <b>MAP &amp; Pulse Pressure</b>, kalibrasi <b>Isotonic + OOF Threshold</b>,
+                dan <i>Clinical Safety Net</i> PNPK POGI 2021.
             </p>
         </div>
         """,
         unsafe_allow_html=True,
     )
-
-    # Urgensi Klinis
-    with st.container():
-        col_urg, col_stat = st.columns([1.65, 1.0])
-        with col_urg:
-            st.markdown("### 🚨 Urgensi Deteksi Dini Preeklamsia dalam Menekan Angka Kematian Ibu (AKI)")
-            st.markdown(
-                """
-                **Preeklamsia** dan hipertensi dalam kehamilan merupakan salah satu dari tiga penyebab utama
-                **Angka Kematian Ibu (AKI)** dan morbiditas perinatal di Indonesia (24%–30% kematian maternal).
-                Keterlambatan deteksi sering terjadi karena:
-                1. **Keterbatasan Fasilitas Laboratorium di FKTP:** Puskesmas Pembantu (Pustu), Posyandu, dan Praktik Mandiri Bidan
-                   umumnya belum memiliki fasilitas pemeriksaan kimia darah organ target (*SGOT/SGPT, Kreatinin, Rasio Protein/Kreatinin*)
-                   maupun *USG Doppler Arteri Uterina (UtAPI)*.
-                2. **Fenomena *Silent Vascular Progression*:** Lonjakan tekanan darah arteri rata-rata (**Mean Arterial Pressure / MAP**)
-                   sering kali sudah meningkat secara signifikan sejak awal trimester kedua sebelum munculnya hipertensi manifes ($\\ge 140/90\text{ mmHg}$).
-
-                **MATERNA-AI** menjembatani kesenjangan tersebut melalui arsitektur **Dual-Engine Multi-Tier** yang memampukan
-                skrining presisi baik di layanan primer non-laboratorium maupun di rumah sakit rujukan PONEK.
-                """
-            )
-        with col_stat:
-            total_patients = len(df_clinical) if df_clinical is not None else 1200
-            pe_cases = int(df_clinical["preeclampsia_diagnosis"].sum()) if df_clinical is not None and "preeclampsia_diagnosis" in df_clinical.columns else 360
-            normal_cases = total_patients - pe_cases
-            st.info(
-                f"**📌 Ringkasan Kohort Klinis MATERNA-AI**\n\n"
-                f"- **Total Sampel Bersih:** `{total_patients:,}` Ibu Hamil\n"
-                f"- **Kehamilan Normal (Kelas 0):** `{normal_cases:,}` (`{normal_cases/total_patients*100:.1f}%`)\n"
-                f"- **Kasus Preeklamsia (Kelas 1):** `{pe_cases:,}` (`{pe_cases/total_patients*100:.1f}%`)\n"
-                f"  - *Late-Onset ($\\ge 34$ mgg):* `216` pasien (`18.0%`)\n"
-                f"  - *Early-Onset ($< 34$ mgg):* `144` pasien (`12.0%`)\n"
-                f"- **Penanganan Imbalance:** `SMOTE-NC` (Training Fold) + `class_weight='balanced'`"
-            )
-
-    # Kartu Metrik Utama (KPI Cards) dimuat dinamis dari reports/evaluation_results.csv
-    st.markdown("### 🏆 Indikator Kinerja Utama (KPI) Model Terbaik")
-    best_model_name = metrics_summary.get("best_model_name", "Naive Bayes")
-    acc_val, rec_val, spec_val, auc_val = 0.9917, 0.9861, 0.9940, 0.9993
-
-    if eval_df is not None and not eval_df.empty:
-        best_rows = eval_df[eval_df["Model"] == best_model_name]
-        row = best_rows.iloc[0] if not best_rows.empty else eval_df.sort_values(by="Recall", ascending=False).iloc[0]
-        best_model_name = str(row.get("Model", best_model_name))
-        acc_val = float(row.get("Accuracy", acc_val))
-        rec_val = float(row.get("Recall", rec_val))
-        spec_val = float(row.get("Specificity", spec_val))
-        auc_val = float(row.get("ROC_AUC", auc_val))
-    else:
-        st.warning("⚠️ File `reports/evaluation_results.csv` belum ditemukan; menampilkan metrik fallback terkalibrasi.")
-
-    k1, k2, k3, k4 = st.columns(4)
-    with k1:
-        st.markdown(
-            f"""
-            <div class="kpi-card">
-                <div class="kpi-label">Akurasi Uji ({best_model_name})</div>
-                <div class="kpi-value">{acc_val*100:.2f}%</div>
-                <div class="kpi-sub">Skor Desimal: {acc_val:.4f} (N = 240 Uji)</div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-    with k2:
-        st.markdown(
-            f"""
-            <div class="kpi-card">
-                <div class="kpi-label">Recall / Sensitivitas</div>
-                <div class="kpi-value">{rec_val*100:.2f}%</div>
-                <div class="kpi-sub">Target Klinis PRD ≥ 88.0% ({rec_val:.4f})</div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-    with k3:
-        st.markdown(
-            f"""
-            <div class="kpi-card">
-                <div class="kpi-label">Specificity (Spesifisitas)</div>
-                <div class="kpi-value">{spec_val*100:.2f}%</div>
-                <div class="kpi-sub">Target Klinis PRD ≥ 80.0% ({spec_val:.4f})</div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-    with k4:
-        st.markdown(
-            f"""
-            <div class="kpi-card">
-                <div class="kpi-label">Skor ROC-AUC</div>
-                <div class="kpi-value">{auc_val:.4f}</div>
-                <div class="kpi-sub">Target Klinis PRD ≥ 0.8800 (Unggul)</div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-
-    st.markdown("<br>", unsafe_allow_html=True)
-
-    # Diagram & Penjelasan Alur Kerja Dual-Engine Multi-Tier
-    st.markdown("### 🔄 Arsitektur & Alur Kerja *Dual-Engine Multi-Tier CDSS*")
-    st.graphviz_chart(
-        """
-        digraph MaternaAI {
-            bgcolor="#0E1117";
-            rankdir=LR;
-            node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=10, fontcolor="#FFFFFF", margin="0.2,0.12"];
-            edge [color="#00D2BA", fontcolor="#E6EDF3", fontname="Helvetica", fontsize=9, penwidth=1.5];
-
-            Pasien [label="Pasien Ibu Hamil\\nKunjungan ANC", fillcolor="#162032", color="#38BDF8"];
-            Validator [label="Clinical Boundary Validator\\n& Smart Hemodynamic MAP\\nMAP = (SBP + 2*DBP)/3", fillcolor="#112D32", color="#00D2BA"];
-            Router [label="Pemilihan Mode Faskes\\n(Dual-Engine Toggle)", shape=diamond, fillcolor="#2D2316", color="#F59E0B", fontcolor="#FDE68A"];
-            Tier1 [label="Engine Tier 1 (Faskes Primer)\\nPuskesmas / Posyandu / Bidan\\nTensi, LILA, IMT, Anamnesis & ΔMAP", fillcolor="#0F2E2A", color="#10B981"];
-            Tier2 [label="Engine Tier 2 (Faskes Rujukan)\\nRSUD / PONEK Sp.OG\\n+Proteinuria, PCR, Trombosit,\\nSGOT/SGPT, Kreatinin, UtAPI", fillcolor="#172554", color="#60A5FA"];
-            POGI [label="Stratifikasi Risiko POGI & XAI\\n• Rendah (<15%): ANC Rutin\\n• Sedang (15-40%): Aspirin & Kalsium\\n• Tinggi (>40%): Rujukan Sp.OG", fillcolor="#3B181E", color="#EF4444", fontcolor="#FECACA"];
-
-            Pasien -> Validator -> Router;
-            Router -> Tier1 [label=" Tanpa Lab "];
-            Router -> Tier2 [label=" Panel Lab Lengkap "];
-            Tier1 -> POGI;
-            Tier2 -> POGI;
-        }
-        """
-    )
-
-    col_t1, col_t2 = st.columns(2)
-    t1_metrics = metrics_summary.get("tier1_engine", {})
-    with col_t1:
-        st.markdown(
-            f"""
-            <div class="tier-box tier-box-t1">
-                <h4>🏥 Tier 1 — Mode Faskes Primer (Puskesmas / Posyandu / Bidan)</h4>
-                <p>Dirancang khusus untuk penapisan dini <b>tanpa ketergantungan alat laboratorium</b>.</p>
-                <ul>
-                    <li><b>Instrumen Input:</b> Tensimeter (Sistolik & Diastolik), pita LILA, timbangan & tinggi badan (IMT), serta anamnesis obstetrik.</li>
-                    <li><b>Otomatisasi Hemodinamik:</b> Menghitung $\\text{{MAP}}$ dan perubahan longitudinal $\\Delta\\text{{MAP}}$ antar-kunjungan ANC.</li>
-                    <li><b>Performa Validasi Tier 1:</b> Akurasi <b>{t1_metrics.get('accuracy', 0.9458)*100:.2f}%</b> | Recall <b>{t1_metrics.get('recall_sensitivity', 0.9306)*100:.2f}%</b> | ROC-AUC <b>{t1_metrics.get('roc_auc', 0.9891):.4f}</b>.</li>
-                </ul>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-    with col_t2:
-        st.markdown(
-            f"""
-            <div class="tier-box tier-box-t2">
-                <h4>🏢 Tier 2 — Mode Faskes Rujukan (RSUD / Poliklinik Sp.OG)</h4>
-                <p>Mengintegrasikan seluruh parameter klinis Tier 1 dengan <b>panel biomarker disfungsi endotel & organ target</b>.</p>
-                <ul>
-                    <li><b>Biomarker Ginjal & Vaskular:</b> Proteinuria dipstick (`Negatif` s/d `+3`), Rasio Protein-Kreatinin Urin (`urine_pcr`), Kreatinin Serum, & Asam Urat.</li>
-                    <li><b>Biomarker Hematologi, Hepar, & Plasenta:</b> Hitung Trombosit (`platelet_count_k_ul`), Enzim `SGOT/SGPT`, serta Indeks Pulsatilitas Doppler Arteri Uterina (`UtAPI`).</li>
-                    <li><b>Performa Validasi Tier 2 ({best_model_name}):</b> Akurasi <b>{acc_val*100:.2f}%</b> | Recall <b>{rec_val*100:.2f}%</b> | ROC-AUC <b>{auc_val:.4f}</b>.</li>
-                </ul>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-
-
-def render_page_2_dataset_exploration(
-    df_clinical: Optional[pd.DataFrame],
-    metrics_summary: Dict[str, Any],
-) -> None:
-    st.title("📊 Eksplorasi Dataset Klinis & Distribusi Kohort Maternal")
     st.markdown(
-        "Halaman ini menampilkan ringkasan statistik kohort pasien antenatal (`data/preeclampsia_clinical_dataset.csv`), "
-        "tabel interaktif dengan filter kolom, serta visualisasi proporsi kelas target."
+        """
+        <div class="clinical-disclaimer">
+            <b>Peringatan Klinis (CDSS Scope):</b> Sistem ini adalah alat bantu <b>triase skrining awal ANC di FKTP</b>,
+            <b>BUKAN pengganti diagnosis klinis dokter spesialis obstetri &amp; ginekologi (Sp.OG)</b>.
+            Dataset UCI tidak memuat pemeriksaan proteinuria urin maupun biomarker laboratorium organ target;
+            setiap kasus terindikasi hipertensi atau tanda bahaya wajib dikonfirmasi klinis dan dirujuk sesuai PNPK POGI 2021.
+        </div>
+        """,
+        unsafe_allow_html=True,
     )
 
-    if df_clinical is None or df_clinical.empty:
-        st.warning("⚠️ Dataset `data/preeclampsia_clinical_dataset.csv` tidak ditemukan. Pastikan file tersedia di folder `data/`.")
-        return
-
-    clean_stats = metrics_summary.get("clean_stats", {})
-    total_samples = len(df_clinical)
-    total_features = len(ALL_FEATURES)
-    unique_targets = int(df_clinical["preeclampsia_diagnosis"].nunique()) if "preeclampsia_diagnosis" in df_clinical.columns else 2
-    pe_count = int(df_clinical["preeclampsia_diagnosis"].sum()) if "preeclampsia_diagnosis" in df_clinical.columns else 0
-    normal_count = total_samples - pe_count
-
-    m1, m2, m3, m4 = st.columns(4)
-    m1.metric("Total Sampel Bersih", f"{total_samples:,} Pasien", f"{clean_stats.get('duplicate_rows', 12)} Duplikat Dihapus")
-    m2.metric("Jumlah Fitur Prediktor", f"{total_features} Fitur Klinis", f"{df_clinical.shape[1]} Total Kolom Tabel")
-    m3.metric("Kelas Target Biner", f"{unique_targets} Kelas", f"Normal: {normal_count} | PE: {pe_count}")
-    m4.metric("Kelengkapan Data", "100.0% Bersih", f"Missing Tersisa: {int(df_clinical.isna().sum().sum())}")
-
-    st.markdown("---")
-
-    col_chart, col_stats = st.columns([1.05, 1.15])
-    with col_chart:
-        st.markdown("#### 🥧 Visualisasi Proporsi Kelas Target (Normal vs Preeklamsia)")
-        display_report_image(
-            ["class_distribution.png", "01_class_distribution_pie.png", "fig1_cohort_and_map.png"],
-            caption="Proporsi Kelas Target: Normal (70.00% / 840 sampel) vs Preeklamsia (30.00% / 360 sampel)",
-        )
-
-    with col_stats:
-        st.markdown("#### 📋 Ringkasan Statistik Deskriptif Fitur Klinis Utama")
-        summary_cols = [
-            c for c in [
-                "maternal_age",
-                "gestational_age_weeks",
-                "pre_pregnancy_bmi",
-                "lila_cm",
-                "systolic_bp",
-                "diastolic_bp",
-                "map_mmhg",
-                "delta_map",
-                "urine_pcr",
-                "platelet_count_k_ul",
-                "sgot_ast_u_l",
-                "utapi_doppler",
-            ]
-            if c in df_clinical.columns
+    tab1, tab2 = st.tabs(
+        [
+            "1. Skrining Pasien Tunggal & Surat Rujukan FKTP",
+            "2. Mode Skrining Kolektif Poli KIA (Batch CSV)",
         ]
-        desc_df = df_clinical[summary_cols].describe().T[["count", "mean", "std", "min", "50%", "max"]].round(2)
-        desc_df.rename(columns={"50%": "median"}, inplace=True)
-        st.dataframe(desc_df, use_container_width=True, height=390)
-
-    st.markdown("---")
-    st.markdown("#### 🔎 Tabel Interaktif & Filter Kolom Dataset (`preeclampsia_clinical_dataset.csv`)")
-
-    f_col1, f_col2, f_col3 = st.columns([1.2, 1.2, 2.0])
-    with f_col1:
-        faskes_opts = list(df_clinical["faskes_origin"].unique()) if "faskes_origin" in df_clinical.columns else []
-        selected_faskes = st.multiselect("Filter Asal Faskes:", options=faskes_opts, default=faskes_opts)
-    with f_col2:
-        subtype_opts = list(df_clinical["preeclampsia_subtype"].unique()) if "preeclampsia_subtype" in df_clinical.columns else []
-        selected_subtypes = st.multiselect("Filter Subtipe Klinis:", options=subtype_opts, default=subtype_opts)
-    with f_col3:
-        default_cols = [
-            c for c in [
-                "patient_id",
-                "faskes_origin",
-                "maternal_age",
-                "gestational_age_weeks",
-                "systolic_bp",
-                "diastolic_bp",
-                "map_mmhg",
-                "delta_map",
-                "proteinuria_dipstick",
-                "urine_pcr",
-                "platelet_count_k_ul",
-                "utapi_doppler",
-                "preeclampsia_subtype",
-                "preeclampsia_diagnosis",
-            ]
-            if c in df_clinical.columns
-        ]
-        selected_columns = st.multiselect(
-            "Pilih Kolom untuk Ditampilkan:",
-            options=list(df_clinical.columns),
-            default=default_cols,
-        )
-
-    filtered_df = df_clinical.copy()
-    if selected_faskes and "faskes_origin" in filtered_df.columns:
-        filtered_df = filtered_df[filtered_df["faskes_origin"].isin(selected_faskes)]
-    if selected_subtypes and "preeclampsia_subtype" in filtered_df.columns:
-        filtered_df = filtered_df[filtered_df["preeclampsia_subtype"].isin(selected_subtypes)]
-
-    cols_to_show = selected_columns if selected_columns else list(df_clinical.columns)
-    n_preview = st.slider("Jumlah baris preview data:", min_value=10, max_value=min(500, max(10, len(filtered_df))), value=min(100, len(filtered_df)), step=10)
-    st.caption(f"Menampilkan `{min(n_preview, len(filtered_df))}` dari `{len(filtered_df):,}` rekam medis sesuai filter.")
-    st.dataframe(filtered_df[cols_to_show].head(n_preview), use_container_width=True)
-
-
-def render_page_3_feature_selection(
-    df_clinical: Optional[pd.DataFrame],
-    acrfs_df: Optional[pd.DataFrame],
-) -> None:
-    st.title("🔍 Seleksi Fitur Klinis — Metode ACRFS")
-    st.markdown(
-        r"""
-        ### Metodologi *Aggregated Coefficient Ranking Feature Selection (ACRFS)*
-        Untuk menghindari bias dari penggunaan satu metrik seleksi fitur tunggal, **MATERNA-AI** menerapkan metode
-        ansambel filter **ACRFS** yang menggabungkan tiga metrik statistik komplementer yang dinormalisasi ke rentang $[0, 1]$:
-        $$\text{ACRFS Score}(f_i) = \frac{1}{3}\left(\widehat{|r_{\text{Pearson}}|}(f_i) + \widehat{\text{MI}}(f_i) + \widehat{\chi^2}(f_i)\right)$$
-        - **Pearson Correlation ($|r|$):** Mengukur kekuatan asosiasi linier antara parameter hemodinamik/biomarker terhadap status preeklamsia.
-        - **Mutual Information ($\text{MI}$):** Menangkap hubungan non-linier dan interaksi ambang batas fisiologis berbasis teori entropi Shannon.
-        - **Chi-Square Statistic ($\chi^2$):** Mengevaluasi ketergantungan distribusi frekuensi kelas pada fitur diskrit maupun fitur kontinu yang didiskritisasi.
-        """
     )
 
-    col_rank, col_heat = st.columns(2)
-    with col_rank:
-        st.markdown("#### 🏅 Peringkat 15 Fitur Klinis Terbaik (`selected_features.png`)")
-        display_report_image(
-            ["selected_features.png", "07_top_selected_features_ranking.png", "fig4_acrfs_feature_ranking.png"],
-            caption="Peringkat 15 Fitur Terbaik Berdasarkan Skor Komposit ACRFS",
-        )
-    with col_heat:
-        st.markdown("#### 🔥 Heatmap Korelasi Fitur Terpilih (`correlation_heatmap.png`)")
-        display_report_image(
-            ["correlation_heatmap.png", "08_feature_correlation_heatmap.png", "fig3_correlation_and_ablation.png"],
-            caption="Matriks Korelasi Pearson (r) Fitur Klinis Terpilih terhadap Diagnosis Preeklamsia",
-        )
+    # =========================================================================
+    # TAB 1: SKRINING PASIEN TUNGGAL & EKSPOR SURAT RUJUKAN FKTP
+    # =========================================================================
+    with tab1:
+        st.subheader("Vignet Kasus Simulasi ANC (Praktik FKTP & Uji Validasi Klinis)")
+        p_col1, p_col2, p_col3 = st.columns(3)
+        if p_col1.button("Kasus A: Kehamilan Normal (Low Risk)", width="stretch"):
+            _apply_preset("ANC-VIG-A", age=25, sbp=110, dbp=70, bs_mgdl=108.0, temp_c=36.7, hr=76)
+        if p_col2.button("Kasus B: TD Ambang + Hiperglikemia Ringan (Mid Risk)", width="stretch"):
+            _apply_preset("ANC-VIG-B", age=24, sbp=120, dbp=80, bs_mgdl=126.0, temp_c=37.8, hr=80)
+        if p_col3.button("Kasus C: Hipertensi >=140/90 & MAP >=105 (High Risk)", width="stretch"):
+            _apply_preset("ANC-VIG-C", age=34, sbp=145, dbp=92, bs_mgdl=126.0, temp_c=36.8, hr=84)
 
-    st.info(
-        "💡 **Mengapa Mean Arterial Pressure (MAP / ΔMAP) dan Rasio Protein-Kreatinin Urin Menjadi Prediktor Paling Signifikan?**\n\n"
-        "1. **Mean Arterial Pressure (`map_mmhg`, Peringkat #4; `delta_map`, Peringkat #2):** Secara fisiologis, preeklamsia diawali oleh "
-        "kegagalan remodeling arteri spiralis uteri yang memicu peningkatan resistensi vaskular perifer. Peningkatan resistensi ini tercermin "
-        "paling sensitif pada tekanan arteri rata-rata ($\\text{MAP} = \\frac{\\text{SBP} + 2\\cdot\\text{DBP}}{3}$) dan lonjakan longitudinalnya ($\\Delta\\text{MAP} \\ge 12\\text{ mmHg}$) "
-        "jauh sebelum tekanan darah melewati ambang konvensional $140/90\\text{ mmHg}$.\n"
-        "2. **Proteinuria Dipstick & Rasio Protein-Kreatinin Urin (`proteinuria_ordinal` #1 & `urine_pcr` #3):** Pelepasan faktor antiangiogenik "
-        "(seperti sFlt-1) dari plasenta yang mengalami hipoksia menyebabkan *glomerular endotheliosis* (pembengkakan endotel kapiler glomerulus ginjal). "
-        "Kebocoran protein ke dalam urin yang diukur secara kuantitatif melalui rasio protein-kreatinin ($\\ge 0.30\\text{ mg/mg}$) merupakan penanda "
-        "spesifik kerusakan organ target ginjal yang membedakan preeklamsia sejati dari hipertensi gestasional biasa."
-    )
+        col_in, col_out = st.columns([1.05, 1.35], gap="large")
 
-    if acrfs_df is None and df_clinical is not None:
-        acrfs_df = compute_acrfs_feature_ranking(df_clinical)
+        with col_in:
+            st.markdown("#### Input Tanda Vital & Laboratorium Sederhana FKTP")
+            patient_id = st.text_input("ID Pasien / No. Register KIA", key="inp_patient_id")
+            age = st.number_input("Usia Ibu (Tahun)", min_value=1, max_value=90, key="inp_age", step=1)
 
-    if acrfs_df is not None and not acrfs_df.empty:
-        st.markdown("#### 📋 Tabel Lengkap Skor & Peringkat 30 Fitur Klinis (ACRFS)")
-        st.dataframe(acrfs_df, use_container_width=True)
+            bp_c1, bp_c2 = st.columns(2)
+            sbp = bp_c1.number_input("Tekanan Sistolik (mmHg)", min_value=40, max_value=260, key="inp_sbp", step=1)
+            dbp = bp_c2.number_input("Tekanan Diastolik (mmHg)", min_value=20, max_value=180, key="inp_dbp", step=1)
 
+            hr = st.number_input("Denyut Nadi / Jantung Ibu (bpm)", min_value=1, max_value=250, key="inp_hr", step=1)
 
-def render_page_4_model_evaluation(
-    eval_df: Optional[pd.DataFrame],
-    all_exp_df: Optional[pd.DataFrame],
-) -> None:
-    st.title("📈 Evaluasi & Komparasi 4 Model Klasifikasi Inti")
-    st.markdown(
-        "Perbandingan komprehensif empat algoritma klasifikasi utama (**KNN**, **Naive Bayes**, **Decision Tree**, dan **SVM**) "
-        "yang dioptimasi menggunakan `GridSearchCV` (*Stratified 5-Fold Cross-Validation*) dan `SMOTE-NC`."
-    )
-
-    if eval_df is not None and not eval_df.empty:
-        st.markdown("#### 📊 Tabel Komparatif Metrik Evaluasi 4 Algoritma (`reports/evaluation_results.csv`)")
-        display_df = eval_df.copy()
-        st.dataframe(
-            display_df.style.highlight_max(
-                subset=[c for c in ["Accuracy", "CV_Recall", "Precision", "Recall", "Specificity", "F1_Score", "ROC_AUC"] if c in display_df.columns],
-                color="#0F5132",
-            ),
-            use_container_width=True,
-        )
-    else:
-        st.warning("⚠️ File `reports/evaluation_results.csv` belum ditemukan.")
-
-    st.markdown("---")
-    st.markdown("#### 🖼️ Visualisasi Evaluasi Kinerja Model Berdampingan")
-
-    col_left, col_right = st.columns(2)
-    with col_left:
-        st.markdown("##### 1. Perbandingan Precision, Recall, & F1-Score")
-        display_report_image(
-            ["metrics_comparison.png", "04_precision_recall_f1_comparison.png", "fig2_roc_and_metrics.png"],
-            caption="Perbandingan Precision, Recall (Sensitivitas), dan F1-Score per Model",
-        )
-        st.markdown("##### 2. Perbandingan Skor ROC-AUC vs Target Klinis PRD (≥ 0.88)")
-        display_report_image(
-            ["roc_auc_comparison.png", "05_roc_auc_comparison.png"],
-            caption="Perbandingan Skor ROC-AUC terhadap Target Klinis PRD (≥ 0.8800)",
-        )
-
-    with col_right:
-        st.markdown("##### 3. Confusion Matrix Model Terbaik (Naive Bayes)")
-        display_report_image(
-            ["confusion_matrix_best_model.png", "09_confusion_matrix_best_model.png"],
-            caption="Confusion Matrix Model Terbaik pada Hold-Out Test Set (N = 240)",
-        )
-        st.markdown("##### 4. Kurva ROC & Precision-Recall")
-        display_report_image(
-            ["roc_curve.png", "10_roc_and_pr_curves.png", "fig2_roc_and_metrics.png"],
-            caption="Kurva ROC (True Positive Rate vs False Positive Rate) & Precision-Recall Curve",
-        )
-
-    st.markdown("---")
-    st.markdown("#### 🗂️ Analisis Lanjutan: Learning Curve, Kompleksitas Waktu Komputasi, & Log Eksperimen")
-    tab_lc, tab_time, tab_cv, tab_exp = st.tabs([
-        "📉 Learning Curve Konvergensi",
-        "⏱️ Waktu Komputasi Pelatihan (GridSearchCV)",
-        "🔁 Akurasi & Cross-Validation 5-Fold",
-        "🧪 Semua Eksperimen & Studi Ablasi",
-    ])
-
-    with tab_lc:
-        display_report_image(
-            ["learning_curve.png", "fig5_confusion_and_learning_curves.png"],
-            caption="Learning Curve Model Terbaik (Training vs 5-Fold Cross-Validation ROC-AUC)",
-        )
-        st.caption(
-            "Konvergensi kurva pelatihan dan validasi silang di atas skor 0.99 membuktikan bahwa model bebas dari "
-            "overfitting maupun underfitting."
-        )
-
-    with tab_time:
-        display_report_image(
-            ["training_time.png", "06_training_time_comparison.png"],
-            caption="Perbandingan Waktu Komputasi Pelatihan (Detik) dari Proses GridSearchCV",
-        )
-        st.caption(
-            "Gaussian Naive Bayes mencapai waktu pelatihan tercepat (3.936 detik) sekaligus Recall tertinggi (98.61%), "
-            "sangat ideal untuk deployment di fasilitas kesehatan primer."
-        )
-
-    with tab_cv:
-        c_acc, c_cv = st.columns(2)
-        with c_acc:
-            display_report_image(
-                ["accuracy_comparison.png", "02_model_accuracy_comparison.png"],
-                caption="Perbandingan Akurasi Akhir (Test Accuracy) 4 Model",
+            bs_unit = st.radio(
+                "Satuan Pengukuran Glukosa Darah (BS)",
+                options=["mg/dL (Standar FKTP Indonesia)", "mmol/L (Standar Dataset UCI)"],
+                key="bs_unit",
+                horizontal=True,
             )
-        with c_cv:
-            display_report_image(
-                ["cv_score_comparison.png", "03_cv_score_comparison.png"],
-                caption="Perbandingan Rata-Rata Skor Stratified 5-Fold Cross-Validation",
+            if bs_unit.startswith("mg/dL"):
+                bs_mgdl = st.number_input(
+                    "Kadar Glukosa Darah (mg/dL)",
+                    min_value=20.0,
+                    max_value=600.0,
+                    key="inp_bs_mgdl",
+                    step=1.0,
+                )
+                bs_mmol = convert_glucose_mgdl_to_mmol(bs_mgdl)
+            else:
+                bs_mmol = st.number_input(
+                    "Kadar Glukosa Darah (mmol/L)",
+                    min_value=1.0,
+                    max_value=35.0,
+                    key="inp_bs_mmol",
+                    step=0.1,
+                )
+                bs_mgdl = convert_glucose_mmol_to_mgdl(bs_mmol)
+
+            temp_unit = st.radio(
+                "Satuan Pengukuran Suhu Tubuh",
+                options=["°C (Termometer Klinis Indonesia)", "°F (Standar Dataset UCI)"],
+                key="temp_unit",
+                horizontal=True,
             )
+            if temp_unit.startswith("°C"):
+                temp_c = st.number_input(
+                    "Suhu Tubuh (°C)",
+                    min_value=30.0,
+                    max_value=43.0,
+                    key="inp_temp_c",
+                    step=0.1,
+                )
+                temp_f = convert_temp_c_to_f(temp_c)
+            else:
+                temp_f = st.number_input(
+                    "Suhu Tubuh (°F)",
+                    min_value=86.0,
+                    max_value=110.0,
+                    key="inp_temp_f",
+                    step=0.1,
+                )
+                temp_c = convert_temp_f_to_c(temp_f)
 
-    with tab_exp:
-        if all_exp_df is not None and not all_exp_df.empty:
-            st.markdown("##### Tabel Lengkap Seluruh Eksperimen & Studi Ablasi (`reports/all_experiment_results.csv`)")
-            st.dataframe(all_exp_df, use_container_width=True)
-        else:
-            st.warning("⚠️ File `reports/all_experiment_results.csv` belum ditemukan.")
+            map_preview = (float(sbp) + 2.0 * float(dbp)) / 3.0
+            pp_preview = float(sbp) - float(dbp)
+            map_status = "Waspada Perfusi (MAP >= 90 mmHg)" if map_preview >= 90.0 else "Normotensif (MAP < 90 mmHg)"
 
-
-def render_page_5_patient_simulator(
-    model_bundle: Dict[str, Any],
-) -> None:
-    st.title("🩺 Simulator Skrining Pasien Interaktif (Dual-Engine: Tier 1 & Tier 2)")
-    st.markdown(
-        "Pilih mode fasilitas kesehatan di bawah ini untuk menyesuaikan panel parameter input, menghitung **Mean Arterial Pressure (MAP)** "
-        "secara *real-time*, serta memperoleh stratifikasi risiko berdasarkan pedoman klinis **POGI**."
-    )
-
-    if not model_bundle.get("available", False):
-        st.error(f"❌ Mesin inferensi tidak dapat dijalankan: {model_bundle.get('error', 'Model tidak ditemukan')}")
-        return
-
-    # 1. Toggle Pilihan Fasilitas Kesehatan & Skenario Preset
-    top_col1, top_col2 = st.columns([1.35, 1.25])
-    with top_col1:
-        faskes_mode = st.radio(
-            "🏥 Toggle Pilihan Fasilitas Kesehatan:",
-            options=[
-                "Mode Faskes Primer (Tier 1) — Puskesmas / Posyandu (Non-Lab)",
-                "Mode Faskes Rujukan (Tier 2) — RSUD / Sp.OG (Panel Lab Lengkap)",
-            ],
-            index=1,
-            horizontal=False,
-        )
-    with top_col2:
-        preset_choice = st.selectbox(
-            "📋 Muat Contoh Kasus Klinis Cepat (Opsional):",
-            options=[
-                "Kasus 1: Kehamilan Normal Fisiologis (Risiko Rendah < 15%)",
-                "Kasus 2: Kehamilan Pre-Hipertensi / Lonjakan MAP (Risiko Sedang 15% - 40%)",
-                "Kasus 3: Preeklamsia Berat Early-Onset dengan Disfungsi Organ (Risiko Tinggi > 40%)",
-            ],
-            index=2,
-        )
-
-    is_tier2 = "Tier 2" in faskes_mode
-
-    if "Kasus 1" in preset_choice:
-        p_def = {
-            "patient_id": "MAT-SIM-001",
-            "maternal_age": 26,
-            "gestational_age_weeks": 28,
-            "gravida": 2,
-            "nullipara": False,
-            "preg_interval_yrs": 3.0,
-            "pre_pregnancy_bmi": 22.4,
-            "lila_cm": 24.5,
-            "systolic_bp": 114,
-            "diastolic_bp": 74,
-            "prev_pe_history": False,
-            "comorbid_htn_dm": False,
-            "proteinuria_dipstick": "Negatif",
-            "urine_pcr": 0.12,
-            "platelet_count_k_ul": 260,
-            "sgot_ast_u_l": 20,
-            "sgpt_alt_u_l": 18,
-            "serum_creatinine_mg_dl": 0.68,
-            "uric_acid_mg_dl": 4.1,
-            "utapi_doppler": 0.86,
-        }
-    elif "Kasus 2" in preset_choice:
-        p_def = {
-            "patient_id": "MAT-SIM-002",
-            "maternal_age": 32,
-            "gestational_age_weeks": 15,
-            "gravida": 2,
-            "nullipara": False,
-            "preg_interval_yrs": 4.5,
-            "pre_pregnancy_bmi": 26.8,
-            "lila_cm": 27.5,
-            "systolic_bp": 132,
-            "diastolic_bp": 85,
-            "prev_pe_history": False,
-            "comorbid_htn_dm": True,
-            "proteinuria_dipstick": "Negatif",
-            "urine_pcr": 0.24,
-            "platelet_count_k_ul": 215,
-            "sgot_ast_u_l": 29,
-            "sgpt_alt_u_l": 26,
-            "serum_creatinine_mg_dl": 0.82,
-            "uric_acid_mg_dl": 5.0,
-            "utapi_doppler": 1.12,
-        }
-    else:
-        p_def = {
-            "patient_id": "MAT-SIM-003",
-            "maternal_age": 36,
-            "gestational_age_weeks": 29,
-            "gravida": 1,
-            "nullipara": True,
-            "preg_interval_yrs": 0.0,
-            "pre_pregnancy_bmi": 29.6,
-            "lila_cm": 30.2,
-            "systolic_bp": 156,
-            "diastolic_bp": 98,
-            "prev_pe_history": True,
-            "comorbid_htn_dm": True,
-            "proteinuria_dipstick": "+2",
-            "urine_pcr": 0.64,
-            "platelet_count_k_ul": 136,
-            "sgot_ast_u_l": 58,
-            "sgpt_alt_u_l": 52,
-            "serum_creatinine_mg_dl": 1.16,
-            "uric_acid_mg_dl": 6.8,
-            "utapi_doppler": 1.58,
-        }
-
-    st.markdown("---")
-    st.markdown("### 📝 Form Input Parameter Klinis Pasien")
-
-    # Bagian 1: Demografi, Obstetrik, Antropometri, & Tekanan Darah (Real-time di luar form agar kalkulasi MAP instan)
-    st.markdown("#### 1. Identitas, Riwayat Obstetrik, Antropometri, & Hemodinamik Dasar")
-    r1c1, r1c2, r1c3, r1c4 = st.columns(4)
-    patient_id = r1c1.text_input("ID Rekam Medis Pasien", value=str(p_def["patient_id"]))
-    maternal_age = r1c2.number_input("Usia Ibu (Tahun)", min_value=14, max_value=52, value=int(p_def["maternal_age"]), step=1)
-    gestational_age_weeks = r1c3.number_input("Usia Kehamilan (Minggu)", min_value=12, max_value=42, value=int(p_def["gestational_age_weeks"]), step=1)
-    gravida = r1c4.number_input("Status Gravida (Kehamilan ke-)", min_value=1, max_value=12, value=int(p_def["gravida"]), step=1)
-
-    r2c1, r2c2, r2c3, r2c4 = st.columns(4)
-    nullipara_default = True if gravida == 1 else bool(p_def["nullipara"])
-    nullipara_bool = r2c1.checkbox("Nullipara (Belum Pernah Melahirkan Viabel)", value=nullipara_default, help="Otomatis bernilai Ya apabila Gravida = 1.")
-    preg_interval_yrs = r2c2.number_input(
-        "Jarak Kehamilan (Tahun)",
-        min_value=0.0,
-        max_value=20.0,
-        value=0.0 if nullipara_bool else float(p_def["preg_interval_yrs"]),
-        step=0.5,
-        disabled=nullipara_bool,
-    )
-    pre_pregnancy_bmi = r2c3.number_input("IMT Pra-Kehamilan (kg/m²)", min_value=14.0, max_value=50.0, value=float(p_def["pre_pregnancy_bmi"]), step=0.1)
-    lila_cm = r2c4.number_input("Lingkar Lengan Atas / LILA (cm)", min_value=15.0, max_value=45.0, value=float(p_def["lila_cm"]), step=0.1)
-
-    r3c1, r3c2, r3c3, r3c4 = st.columns(4)
-    systolic_bp = r3c1.number_input("Tekanan Darah Sistolik (mmHg)", min_value=70, max_value=240, value=int(p_def["systolic_bp"]), step=1)
-    diastolic_bp = r3c2.number_input("Tekanan Darah Diastolik (mmHg)", min_value=40, max_value=150, value=int(p_def["diastolic_bp"]), step=1)
-    prev_pe_bool = r3c3.checkbox("Riwayat Preeklamsia Sebelumnya", value=bool(p_def["prev_pe_history"]))
-    comorbid_bool = r3c4.checkbox("Komorbid Hipertensi Keluarga / Diabetes", value=bool(p_def["comorbid_htn_dm"]))
-
-    # Fitur Otomatisasi Hemodinamik Real-Time
-    realtime_map = round(( float(systolic_bp) + 2.0 * float(diastolic_bp) ) / 3.0, 2)
-    pulse_pressure = int(systolic_bp) - int(diastolic_bp)
-
-    st.markdown("#### 💓 Otomatisasi Kalkulasi Hemodinamik (*Real-Time*)")
-    h_col1, h_col2 = st.columns([1.1, 1.9])
-    with h_col1:
-        st.metric(
-            label="Mean Arterial Pressure (MAP) = (Sistolik + 2×Diastolik) / 3",
-            value=f"{realtime_map:.2f} mmHg",
-            delta=f"Pulse Pressure: {pulse_pressure} mmHg",
-            delta_color="off",
-        )
-    with h_col2:
-        if realtime_map > 90.0:
             st.markdown(
                 f"""
-                <div class="map-badge-warn">
-                    ⚠️ PERINGATAN RISIKO VASKULAR: Nilai MAP ({realtime_map:.2f} mmHg) &gt; 90 mmHg!
-                    Menandakan peningkatan resistensi vaskular perifer dan risiko malperfusi uteroplasenta.
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
-        else:
-            st.markdown(
-                f"""
-                <div class="map-badge-normal">
-                    ✅ STATUS HEMODINAMIK NORMAL: Nilai MAP ({realtime_map:.2f} mmHg) ≤ 90 mmHg (Perfusi vaskular dalam batas fisiologis).
+                <div class="hemo-card">
+                    <b>Kalkulator Hemodinamik &amp; Konversi Satuan UCI Otomatis</b><br/>
+                    &bull; <b>MAP:</b> {map_preview:.2f} mmHg ({map_status})<br/>
+                    &bull; <b>Pulse Pressure:</b> {pp_preview:.1f} mmHg<br/>
+                    &bull; <b>Glukosa Terkonversi:</b> {bs_mgdl:.1f} mg/dL &rarr; <b>{bs_mmol:.2f} mmol/L</b> (÷ 18.0)<br/>
+                    &bull; <b>Suhu Terkonversi:</b> {temp_c:.1f} °C &rarr; <b>{temp_f:.2f} °F</b>
                 </div>
                 """,
                 unsafe_allow_html=True,
             )
 
-    # Panel Trajektori ANC (Opsional dalam expander agar form utama tetap ringkas namun akurat)
-    with st.expander("📈 Parameter Trajektori Kunjungan ANC Trimester 1 (Opsional — Terisi Otomatis secara Fisiologis)", expanded=False):
-        tc1, tc2, tc3, tc4 = st.columns(4)
-        default_sbp_t1 = max(90, int(systolic_bp - (24 if realtime_map > 105 else (14 if realtime_map > 95 else 5))))
-        default_dbp_t1 = max(55, int(diastolic_bp - (16 if realtime_map > 105 else (10 if realtime_map > 95 else 3))))
-        default_wg = 0.82 if realtime_map > 105 else (0.62 if realtime_map > 95 else 0.42)
-        default_edema = 2 if realtime_map > 110 else (1 if realtime_map > 95 else 0)
+        with col_out:
+            st.markdown("#### Hasil Evaluasi Triase & Penjelasan Kontribusi Fitur Lokal")
+            triage = run_fktp_triage_inference(
+                bundle=bundle,
+                age=age,
+                systolic_bp=sbp,
+                diastolic_bp=dbp,
+                bs_mmol=bs_mmol,
+                body_temp_f=temp_f,
+                heart_rate=hr,
+            )
 
-        sbp_trimester1 = tc1.number_input("Sistolik Trimester 1 (mmHg)", min_value=60, max_value=200, value=default_sbp_t1)
-        dbp_trimester1 = tc2.number_input("Diastolik Trimester 1 (mmHg)", min_value=40, max_value=130, value=default_dbp_t1)
-        weight_gain_kg_per_week = tc3.number_input("Laju Kenaikan BB (kg/minggu)", min_value=0.0, max_value=2.5, value=float(default_wg), step=0.05)
-        edema_progression = tc4.selectbox("Progresivitas Edema (0–2)", options=[0, 1, 2], index=default_edema)
+            for warn_msg in triage["cbv"]["warnings"]:
+                st.warning(warn_msg)
 
-    # Bagian 2: Panel Biomarker Laboratorium (Dibuka pada Mode Tier 2, Dinonaktifkan pada Mode Tier 1)
-    st.markdown("#### 2. Panel Biomarker Organ Target & USG Doppler (Mode Faskes Rujukan — Tier 2)")
-    if not is_tier2:
-        st.info(
-            "🔒 **Mode Faskes Primer (Tier 1) Aktif:** Input biomarker laboratorium dinonaktifkan. "
-            "Sistem akan menggunakan **Engine Tier 1 (`models/tier1_best_model.joblib`)** yang mengandalkan parameter fisik dasar, "
-            "anamnesis, dan trajektori hemodinamik MAP."
+            if triage["status"] == "blocked":
+                for err_msg in triage["cbv"]["errors"]:
+                    st.error(err_msg)
+                st.info("Perbaiki nilai masukan di sebelah kiri agar sesuai batas fisiologis klinis (CBV).")
+            else:
+                safety = triage["safety"]
+                rs = triage["risk_score"]
+                final_cls = safety["final_class"]
+                rec = FKTP_RECOMMENDATIONS[final_cls]
+
+                if safety["safety_net_triggered"]:
+                    st.markdown(
+                        f"""
+                        <div class="safety-net-alert">
+                            ⚠️ CLINICAL SAFETY NET AKTIF (PNPK POGI 2021):<br/>
+                            {safety['reason']}
+                        </div>
+                        """,
+                        unsafe_allow_html=True,
+                    )
+
+                st.markdown(
+                    f"""
+                    <div class="{rec['css_class']}">
+                        <h4 style="margin:0 0 0.4rem 0;">Status Triase Akhir: {rec['title']}</h4>
+                        <p style="margin:0;">
+                            <b>Skor Indeks Risiko Maternal: {rs['final_risk_score']:.1f} / 100</b> |
+                            Prediksi Model ML ({bundle['model_name']}): <b>{safety['original_label']}</b><br/>
+                            Alasan Keputusan: {safety['reason']}<br/>
+                            Catatan Skor: {rs['score_adjustment_note']}
+                        </p>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+
+                m0, m1, m2, m3 = st.columns(4)
+                m0.metric("Skor Indeks Risiko (0–100)", f"{rs['final_risk_score']:.1f} / 100")
+                m1.metric("Prob. Low Risk", f"{safety['probabilities']['Low Risk']*100:.1f}%")
+                m2.metric("Prob. Mid Risk", f"{safety['probabilities']['Mid Risk']*100:.1f}%")
+                m3.metric("Prob. High Risk", f"{safety['probabilities']['High Risk']*100:.1f}%")
+
+                st.markdown("**Rekomendasi Tindak Lanjut Praktik FKTP (Bidan / Dokter Umum):**")
+                for act in rec["actions"]:
+                    st.markdown(f"- {act}")
+
+                clean_pid = str(patient_id).strip() or "ANC-FKTP-001"
+                referral_txt = generate_fktp_referral_summary_txt(
+                    triage=triage,
+                    bundle=bundle,
+                    age=age,
+                    systolic_bp=sbp,
+                    diastolic_bp=dbp,
+                    bs_mgdl=bs_mgdl,
+                    bs_mmol=bs_mmol,
+                    temp_c=temp_c,
+                    temp_f=temp_f,
+                    heart_rate=hr,
+                    patient_id=clean_pid,
+                )
+                referral_csv = generate_fktp_referral_summary_csv(
+                    triage=triage,
+                    bundle=bundle,
+                    age=age,
+                    systolic_bp=sbp,
+                    diastolic_bp=dbp,
+                    bs_mgdl=bs_mgdl,
+                    bs_mmol=bs_mmol,
+                    temp_c=temp_c,
+                    temp_f=temp_f,
+                    heart_rate=hr,
+                    patient_id=clean_pid,
+                )
+
+                dl_c1, dl_c2 = st.columns(2)
+                dl_c1.download_button(
+                    label="Unduh Surat Rujukan Ringkas FKTP (.txt)",
+                    data=referral_txt,
+                    file_name=f"rujukan_fktp_{clean_pid}.txt",
+                    mime="text/plain",
+                    width="stretch",
+                )
+                dl_c2.download_button(
+                    label="Unduh Ringkasan Triase Pasien (.csv)",
+                    data=referral_csv,
+                    file_name=f"ringkasan_triase_{clean_pid}.csv",
+                    mime="text/csv",
+                    width="stretch",
+                )
+
+                st.markdown("**Penjelasan Kontribusi Fitur Lokal (Exact Coalition Shapley):**")
+                xai_res = triage["xai"]
+                fig_xai = _render_xai_bar_chart(xai_res)
+                st.pyplot(fig_xai, clear_figure=True)
+                plt.close(fig_xai)
+
+                stats = bundle.get("train_feature_stats", {})
+                xai_table = pd.DataFrame(
+                    {
+                        "Fitur": [FEATURE_LABELS_ID.get(f, f) for f in xai_res["feature_names"]],
+                        "Nilai Pasien": [round(v, 3) for v in xai_res["feature_values"]],
+                        "Median Data Latih": [stats.get(f, {}).get("median", None) for f in xai_res["feature_names"]],
+                        "Kontribusi Shapley (P[High Risk])": [round(v, 4) for v in xai_res["shap_values"]],
+                    }
+                )
+                st.dataframe(xai_table, width="stretch", hide_index=True)
+
+    # =========================================================================
+    # TAB 2: MODE SKRINING KOLEKTIF POLI KIA (BATCH CSV)
+    # =========================================================================
+    with tab2:
+        st.subheader("Mode Skrining Kolektif Poli KIA (Batch CSV Puskesmas / Klinik Pratama)")
+        st.markdown(
+            "Unggah daftar pasien ANC harian Poli KIA dalam format CSV (mendukung kolom standar FKTP "
+            "`PatientID, Age, SystolicBP, DiastolicBP, BS_mgdl, BodyTemp_C, HeartRate` maupun kolom standar UCI "
+            "`BS` & `BodyTemp`). Baris anomali fisiologis ditandai otomatis tanpa menghentikan pemrosesan baris lainnya."
         )
 
-    b1, b2, b3 = st.columns(3)
-    dipstick_options = ["Negatif", "+1", "+2", "+3"]
-    dipstick_idx = dipstick_options.index(str(p_def["proteinuria_dipstick"])) if str(p_def["proteinuria_dipstick"]) in dipstick_options else 0
-    proteinuria_dipstick = b1.selectbox(
-        "Proteinuria Dipstick Urin",
-        options=dipstick_options,
-        index=dipstick_idx,
-        disabled=not is_tier2,
-    )
-    urine_pcr = b2.number_input(
-        "Protein-Creatinine Ratio / PCR (mg/mg)",
-        min_value=0.01,
-        max_value=5.00,
-        value=float(p_def["urine_pcr"]),
-        step=0.02,
-        disabled=not is_tier2,
-    )
-    platelet_count_k_ul = b3.number_input(
-        "Platelet Count / Trombosit (10³/µL)",
-        min_value=20,
-        max_value=600,
-        value=int(p_def["platelet_count_k_ul"]),
-        step=5,
-        disabled=not is_tier2,
-    )
+        tpl_col1, tpl_col2 = st.columns([1.0, 1.5])
+        with tpl_col1:
+            st.download_button(
+                label="Unduh Template CSV Pasien ANC (5 Contoh)",
+                data=get_anc_batch_template_csv(),
+                file_name="template_batch_poli_kia_anc.csv",
+                mime="text/csv",
+                width="stretch",
+            )
+            use_sample_batch = st.checkbox(
+                "Simulasikan langsung menggunakan 5 data contoh Template Poli KIA",
+                value=True,
+                key="chk_use_sample_batch",
+            )
+        with tpl_col2:
+            uploaded_batch = st.file_uploader(
+                "Unggah File CSV Pasien Poli KIA (.csv)",
+                type=["csv"],
+                key="uploader_batch_csv",
+            )
 
-    b4, b5, b6, b7 = st.columns(4)
-    sgot_ast_u_l = b4.number_input(
-        "Enzim Hepar SGOT / AST (U/L)",
-        min_value=5,
-        max_value=500,
-        value=int(p_def["sgot_ast_u_l"]),
-        step=1,
-        disabled=not is_tier2,
-    )
-    sgpt_alt_u_l = b5.number_input(
-        "Enzim Hepar SGPT / ALT (U/L)",
-        min_value=5,
-        max_value=500,
-        value=int(p_def["sgpt_alt_u_l"]),
-        step=1,
-        disabled=not is_tier2,
-    )
-    serum_creatinine_mg_dl = b6.number_input(
-        "Serum Creatinine (mg/dL)",
-        min_value=0.20,
-        max_value=5.00,
-        value=float(p_def["serum_creatinine_mg_dl"]),
-        step=0.05,
-        disabled=not is_tier2,
-    )
-    utapi_doppler = b7.number_input(
-        "USG UtAPI Doppler (Pulsatility Index)",
-        min_value=0.30,
-        max_value=3.50,
-        value=float(p_def["utapi_doppler"]),
-        step=0.02,
-        disabled=not is_tier2,
-    )
+        batch_input_df: pd.DataFrame | None = None
+        if uploaded_batch is not None:
+            raw_bytes = uploaded_batch.getvalue()
+            batch_input_df = pd.read_csv(io.BytesIO(raw_bytes))
+        elif use_sample_batch:
+            batch_input_df = get_anc_batch_template_df()
 
-    # Estimasi asam urat fisiologis untuk kelengkapan 30 fitur Tier 2
-    estimated_uric_acid = round(3.8 + 1.8 * float(serum_creatinine_mg_dl) + (0.6 if DIPSTICK_MAP.get(proteinuria_dipstick, 0) >= 1 else 0.0), 1)
+        if batch_input_df is not None:
+            try:
+                batch_out_df = process_batch_anc_dataframe(batch_input_df, bundle)
+                n_total = len(batch_out_df)
+                n_low = int((batch_out_df["Final_Triage_Label"] == "Low Risk").sum())
+                n_mid = int((batch_out_df["Final_Triage_Label"] == "Mid Risk").sum())
+                n_high = int((batch_out_df["Final_Triage_Label"] == "High Risk").sum())
+                n_anom = int((~batch_out_df["Is_Valid"]).sum())
+                n_sn = int(batch_out_df["Safety_Net_Triggered"].sum())
 
-    st.markdown("<br>", unsafe_allow_html=True)
-    run_screening = st.button("🩺 Jalankan Skrining Risiko", type="primary", use_container_width=True)
+                b1, b2, b3, b4, b5, b6 = st.columns(6)
+                b1.metric("Total Pasien", f"{n_total}")
+                b2.metric("Low Risk", f"{n_low}")
+                b3.metric("Mid Risk", f"{n_mid}")
+                b4.metric("High Risk", f"{n_high}")
+                b5.metric("Safety Net Aktif", f"{n_sn}")
+                b6.metric("Anomali CBV", f"{n_anom}")
 
-    if run_screening:
-        parity_val = 0 if (gravida == 1 or nullipara_bool) else max(1, int(gravida) - 1)
-        raw_patient = {
-            "patient_id": patient_id,
-            "faskes_origin": "RSUD_Rujukan" if is_tier2 else "Puskesmas_Pembantu",
-            "maternal_age": int(maternal_age),
-            "gestational_age_weeks": int(gestational_age_weeks),
-            "gravida": int(gravida),
-            "parity": int(parity_val),
-            "nullipara": 1 if nullipara_bool else 0,
-            "preg_interval_yrs": 0.0 if nullipara_bool else float(preg_interval_yrs),
-            "prev_pe_history": 1 if prev_pe_bool else 0,
-            "family_htn_history": 1 if comorbid_bool else 0,
-            "gest_diabetes": 1 if comorbid_bool else 0,
-            "pre_pregnancy_bmi": float(pre_pregnancy_bmi),
-            "lila_cm": float(lila_cm),
-            "systolic_bp": int(systolic_bp),
-            "diastolic_bp": int(diastolic_bp),
-            "sbp_trimester1": int(sbp_trimester1),
-            "dbp_trimester1": int(dbp_trimester1),
-            "weight_gain_kg_per_week": float(weight_gain_kg_per_week),
-            "edema_progression": int(edema_progression),
-            "proteinuria_dipstick": proteinuria_dipstick,
-            "proteinuria_ordinal": int(DIPSTICK_MAP.get(proteinuria_dipstick, 0)),
-            "urine_pcr": float(urine_pcr),
-            "platelet_count_k_ul": int(platelet_count_k_ul),
-            "serum_creatinine_mg_dl": float(serum_creatinine_mg_dl),
-            "sgot_ast_u_l": int(sgot_ast_u_l),
-            "sgpt_alt_u_l": int(sgpt_alt_u_l),
-            "uric_acid_mg_dl": float(estimated_uric_acid),
-            "utapi_doppler": float(utapi_doppler),
-        }
+                st.dataframe(batch_out_df, width="stretch", hide_index=True)
 
-        audited_patient, audit_warnings = validate_and_audit_patient_input(raw_patient)
-        hemo_summary = compute_hemodynamic_trajectory_summary(audited_patient)
+                st.download_button(
+                    label="Unduh Hasil Triase Kolektif Poli KIA (.csv)",
+                    data=batch_out_df.to_csv(index=False),
+                    file_name="hasil_triase_kolektif_poli_kia.csv",
+                    mime="text/csv",
+                    width="stretch",
+                )
+            except Exception as exc:
+                st.error(f"Gagal memproses berkas CSV kolektif: {exc}")
 
-        if is_tier2:
-            active_model = model_bundle["model"]
-            active_scaler = model_bundle["scaler"]
-            active_features = model_bundle["selected_features"]
-            active_subtype_model = model_bundle["subtype_model"]
-            engine_title = "Engine Tier 2 — Mode Faskes Rujukan (Full Biomarker & Doppler)"
-        else:
-            active_model = model_bundle["tier1_model"]
-            active_scaler = model_bundle["tier1_scaler"]
-            active_features = model_bundle["tier1_features"]
-            active_subtype_model = model_bundle["tier1_subtype_model"]
-            engine_title = "Engine Tier 1 — Mode Faskes Primer (Non-Lab / Fisik & Anamnesis)"
+    # =========================================================================
+    # PANEL DOKUMENTASI RISET, DIAGNOSTIK MODEL, & INSTRUMEN VALIDASI
+    # =========================================================================
+    st.markdown("---")
+    with st.expander(
+        "Dokumentasi Riset, Diagnostik Model (VIF, ACRFS, Kalibrasi Mid Risk), & Instrumen Validasi (FKM UI / FK-Bidan)",
+        expanded=False,
+    ):
+        st.subheader("A. Diagnostik Multikolinearitas (VIF) & Seleksi Fitur ACRFS pada Data Latih (n=360)")
+        c_vif, c_acrfs = st.columns(2)
+        with c_vif:
+            st.markdown("**Perbandingan VIF: 8 Fitur Gabungan vs S1 Asli vs S2 Pruned**")
+            st.dataframe(vif_df, width="stretch", hide_index=True)
+        with c_acrfs:
+            st.markdown("**Peringkat ACRFS Pasca-Pruning VIF (Ruang S2, X_train)**")
+            st.dataframe(acrfs_df, width="stretch", hide_index=True)
 
-        x_input_df = pd.DataFrame([{feat: audited_patient.get(feat, 0) for feat in active_features}])
-        pred_label, raw_prob, scaled_df = standardize_and_infer(
-            input_df=x_input_df,
-            model_obj=active_model,
-            scaler_obj=active_scaler,
-            feature_cols=active_features,
-        )
-
-        # Kalibrasi gabungan skor probabilitas model dengan indeks risiko hemodinamik klinis
-        # agar transisi Risiko Rendah (<15%), Sedang (15%-40%), dan Tinggi (>40%) halus & responsif
-        clinical_risk_boost = 0.0
-        if hemo_summary["map_mmhg"] > 90.0:
-            clinical_risk_boost += min(0.22, (hemo_summary["map_mmhg"] - 90.0) * 0.012)
-        if hemo_summary["delta_map"] >= 10.0:
-            clinical_risk_boost += min(0.15, (hemo_summary["delta_map"] - 8.0) * 0.01)
-        if is_tier2 and audited_patient["proteinuria_ordinal"] >= 1:
-            clinical_risk_boost += 0.12 * audited_patient["proteinuria_ordinal"]
-
-        calibrated_prob = float(np.clip(0.75 * raw_prob + 0.25 * min(1.0, clinical_risk_boost * 2.2), 0.005, 0.998))
-        prob_pct = round(calibrated_prob * 100.0, 2)
-
-        if active_subtype_model is not None:
-            subtype_code = int(active_subtype_model.predict(x_input_df)[0])
-        else:
-            subtype_code = 0 if calibrated_prob < 0.40 else (2 if audited_patient["gestational_age_weeks"] < 34 else 1)
-
-        pogi_eval = evaluate_pogi_decision_rules(
-            prob_pe=calibrated_prob,
-            patient=audited_patient,
-            subtype_pred=subtype_code,
-            screening_mode=engine_title,
-        )
+        acrfs_img = REPORTS_DIR / "acrfs_ranking.png"
+        if acrfs_img.exists():
+            st.image(str(acrfs_img), caption="Peringkat ACRFS dan Pengurangan VIF (S1 vs S2)", width="stretch")
 
         st.markdown("---")
-        st.markdown("### 🎯 Hasil Prediksi & Stratifikasi Risiko Klinis POGI")
+        st.subheader("B. Benchmark Studi Ablasi S1–S4 × 5 Algoritma (Test n=91)")
+        if not benchmark_df.empty:
+            base_show = benchmark_df[benchmark_df["Experiment_Track"] == "Base_Ablation_S1_S4"] if "Experiment_Track" in benchmark_df.columns else benchmark_df
+            show_cols = [
+                "Scenario",
+                "Algorithm",
+                "Num_Features",
+                "CV_F1_Macro",
+                "Test_Accuracy",
+                "Test_F1_Macro",
+                "Recall_Mid_Risk",
+                "Recall_High_Risk",
+                "Bin_AtRisk_Acc",
+                "Bin_AtRisk_Recall",
+                "Bin_AtRisk_Spec",
+                "Bin_High_Acc",
+                "Bin_High_Recall",
+                "Bin_High_Spec",
+                "Macro_ROC_AUC",
+                "Multiclass_Brier_Score",
+                "Multiclass_ECE",
+                "ECE_High_Risk",
+            ]
+            valid_cols = [c for c in show_cols if c in base_show.columns]
+            st.dataframe(base_show[valid_cols], width="stretch", hide_index=True)
 
-        if audit_warnings:
-            st.warning(
-                "**Catatan Audit Otomatis (Clinical Boundary Validator):**\n"
-                + "\n".join(f"- {w}" for w in audit_warnings)
-            )
+        comp_img = REPORTS_DIR / "model_comparison.png"
+        if comp_img.exists():
+            st.image(str(comp_img), caption="Perbandingan Test F1-Macro dan Recall Kelas High Risk (S1–S4)", width="stretch")
 
-        res_c1, res_c2, res_c3, res_c4 = st.columns(4)
-        res_c1.metric("Probabilitas Preeklamsia", f"{prob_pct:.2f}%", f"Prediksi Kelas: {'Preeklamsia (1)' if calibrated_prob >= 0.40 or pred_label == 1 else 'Normal (0)'}")
-        res_c2.metric("Mean Arterial Pressure (MAP)", f"{hemo_summary['map_mmhg']:.2f} mmHg", f"ΔMAP: {hemo_summary['delta_map']:+.2f} mmHg")
-        res_c3.metric("Stratifikasi Subtipe Onset", SUBTYPE_MAP.get(subtype_code, "Normal").split("(")[0].strip(), f"Usia Hamil: {audited_patient['gestational_age_weeks']} Minggu")
-        res_c4.metric("Engine Prediktif Aktif", "Tier 2 (RSUD)" if is_tier2 else "Tier 1 (FKTP)", f"{len(active_features)} Fitur Terstandardisasi")
+        st.markdown("---")
+        st.subheader("C. Mitigasi False Negative Kelas Mid Risk & Kalibrasi Probabilitas (Test n=91)")
+        k1, k2, k3, k4, k5, k6, k7 = st.columns(7)
+        k1.metric("Model Aktif", f"{bundle['scenario_name']}")
+        k2.metric("Test Accuracy", f"{best_metrics['Test_Accuracy']*100:.2f}%")
+        k3.metric("Test F1-Macro", f"{best_metrics['Test_F1_Macro']:.4f}")
+        k4.metric("Recall Mid Risk", f"{best_metrics.get('Recall_Mid_Risk', 0.0)*100:.2f}%")
+        k5.metric("Recall High Risk", f"{best_metrics['Recall_High_Risk']*100:.2f}%")
+        k6.metric("Multiclass ECE", f"{best_metrics.get('Multiclass_ECE', 0.0):.4f}")
+        k7.metric("ECE High Risk", f"{best_metrics['ECE_High_Risk']:.4f}")
 
-        st.progress(min(1.0, max(0.01, calibrated_prob)), text=f"Skor Probabilitas Terkalibrasi: {prob_pct:.2f}%")
+        if not mid_risk_df.empty:
+            st.markdown("**Eksperimen Cost-Matrix `class_weight`, `CalibratedClassifierCV`, & OOF Threshold Tuning (S2 & S3):**")
+            show_mr_cols = [
+                "Scenario",
+                "Algorithm",
+                "Decision_Rule",
+                "CV_F1_Macro",
+                "Test_Accuracy",
+                "Test_F1_Macro",
+                "Recall_Low_Risk",
+                "Recall_Mid_Risk",
+                "Recall_High_Risk",
+                "Bin_AtRisk_Acc",
+                "Bin_AtRisk_Recall",
+                "Bin_AtRisk_Spec",
+                "Bin_High_Acc",
+                "Bin_High_Recall",
+                "Bin_High_Spec",
+                "Multiclass_Brier_Score",
+                "Multiclass_ECE",
+                "Brier_High_Risk",
+                "ECE_High_Risk",
+            ]
+            st.dataframe(mid_risk_df[[c for c in show_mr_cols if c in mid_risk_df.columns]], width="stretch", hide_index=True)
 
-        # Alert Stratifikasi Risiko Sesuai Spesifikasi Pedoman POGI (<15%, 15%-40%, >40%)
-        if prob_pct < 15.0:
-            st.success(
-                f"🟢 **KATEGORI: RISIKO RENDAH ({prob_pct:.2f}% < 15%)**\n\n"
-                f"**Rekomendasi Klinis POGI:** Lanjutkan jadwal Antenatal Care (ANC) rutin di FKTP (Puskesmas/Posyandu), "
-                f"berikan edukasi nutrisi seimbang tinggi antioksidan, serta pantau tekanan darah dan MAP pada setiap kunjungan."
-            )
-        elif prob_pct <= 40.0:
-            st.warning(
-                f"🟡 **KATEGORI: RISIKO SEDANG ({prob_pct:.2f}% — Rentang 15% s/d 40%)**\n\n"
-                f"**Rekomendasi Klinis POGI:** Evaluasi pemberian profilaksis **Aspirin dosis rendah (80–150 mg/hari)** "
-                f"sebelum usia kehamilan minggu ke-16, suplementasi **Kalsium (1.000–1.500 mg/hari)**, "
-                f"dan lakukan pemantauan tekanan darah serta proteinuria secara ketat setiap 2 minggu."
-            )
-        else:
-            st.error(
-                f"🔴 **KATEGORI: RISIKO TINGGI ({prob_pct:.2f}% > 40%)**\n\n"
-                f"**Rekomendasi Klinis POGI:** **RUJUKAN SEGERA ke Dokter Spesialis Obstetri & Ginekologi (Sp.OG) di RSUD** "
-                f"untuk evaluasi lengkap biomarker organ target (fungsi ginjal, enzim hepar, trombosit), "
-                f"pemeriksaan **USG Doppler Arteri Uterina (UtAPI)**, serta tatalaksana antihipertensi/profilaksis kejang."
-            )
+        cm_img = REPORTS_DIR / "confusion_matrix.png"
+        if cm_img.exists():
+            st.image(str(cm_img), caption="Perbandingan Confusion Matrix Sebelum vs Sesudah Tuning Mid Risk (S2, Test n=91)", width="stretch")
 
-        # Detail Protokol POGI, XAI SHAP Waterfall, & Unduh PDF
-        col_pogi_detail, col_xai_detail = st.columns([1.05, 1.25])
-        with col_pogi_detail:
-            st.markdown("#### 📋 Rincian Tindakan Klinis & Tanda Bahaya (POGI Rule Engine)")
-            st.markdown(f"- **Urgensi Tindak Lanjut:** {pogi_eval['urgency']}")
-            st.markdown(f"- **Fasilitas Tujuan:** {pogi_eval['target_facility']}")
-            if pogi_eval["red_flags"]:
-                st.error("**Tanda Bahaya Klinis (Red Flags) Terdeteksi:**\n" + "\n".join(f"- {rf}" for rf in pogi_eval["red_flags"]))
-            st.markdown("**Daftar Rekomendasi Tatalaksana:**")
-            for idx, action in enumerate(pogi_eval["recommended_actions"], start=1):
-                st.markdown(f"{idx}. {action}")
+        cal_img = REPORTS_DIR / "calibration_reliability.png"
+        if cal_img.exists():
+            st.image(str(cal_img), caption="Reliability Diagram High Risk, Brier Score & ECE (S2)", width="stretch")
 
-            if scaled_df is not None:
-                with st.expander("🔢 Lihat Vektor Fitur Hasil Standardisasi (`StandardScaler`)", expanded=False):
-                    st.dataframe(scaled_df.T.rename(columns={0: "Z-Score Terstandardisasi"}).round(4), use_container_width=True)
+        st.markdown("**Konfigurasi Optimal Terpilih (Bebas Data Leakage via OOF Stratified 5-Fold):**")
+        st.json(bundle.get("best_params", {}))
 
-        with col_xai_detail:
-            st.markdown("#### 🔬 Explainable AI (XAI) — Kontribusi Fitur Pasien Individual")
-            try:
-                bg_df = model_bundle.get("bg_df")
-                if bg_df is not None:
-                    xai_res = compute_shap_and_lime_explanation(
-                        model=active_model,
-                        patient_df=x_input_df,
-                        background_df=bg_df,
-                        feature_cols=active_features,
-                        top_k=8,
-                    )
-                    fig_shap = render_shap_waterfall_plot(
-                        xai_res,
-                        max_display=8,
-                        title=f"SHAP Waterfall Plot — Pasien {patient_id}",
-                    )
-                    st.pyplot(fig_shap)
-                    plt.close(fig_shap)
-
-                    pdf_bytes = generate_clinical_referral_pdf_bytes(
-                        patient=audited_patient,
-                        pogi_result=pogi_eval,
-                        xai_result=xai_res,
-                        screening_mode=engine_title,
-                        model_name=engine_title,
-                    )
-                    st.download_button(
-                        label="📄 Unduh Surat Rujukan & Resume Klinis Pasien (PDF)",
-                        data=pdf_bytes,
-                        file_name=f"Surat_Rujukan_MATERNA_AI_{patient_id}.pdf",
-                        mime="application/pdf",
-                        use_container_width=True,
-                    )
-            except Exception as exc:
-                st.warning(f"⚠️ Penjelasan visual XAI tidak dapat dirender: {exc}")
-
-
-def render_page_6_clinical_guide_and_team() -> None:
-    st.title("📑 Panduan Klinis POGI & Informasi Tim Pengembang")
-
-    # Penafian Hukum (Medical Disclaimer)
-    st.markdown(
-        """
-        <div class="disclaimer-box">
-            <h4>⚠️ Penafian Hukum & Etika Medis (Medical Disclaimer)</h4>
-            <p style="margin-bottom:0;">
-                <b>MATERNA-AI</b> adalah <b>Clinical Decision Support System (CDSS)</b> yang dirancang sebagai alat bantu
-                penapisan dini (<i>early screening</i>) dan stratifikasi risiko preeklamsia bagi tenaga kesehatan
-                (bidan dan dokter). Sistem ini <b>bukan pengganti penilaian klinis profesional maupun penetap diagnosis
-                definitif dokter</b>. Seluruh keputusan terapi medikamentosa (pemberian Aspirin, antihipertensi, MgSO4)
-                dan tindakan terminasi kehamilan sepenuhnya berada di bawah wewenang dan tanggung jawab Dokter Spesialis
-                Obstetri dan Ginekologi (Sp.OG) yang merawat pasien.
-            </p>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-
-    col_guide, col_team = st.columns([1.25, 1.0])
-    with col_guide:
-        st.markdown("### 🩺 Ringkasan Protokol Penapisan & Tatalaksana POGI / PNPK")
+        st.markdown("---")
+        st.subheader("D. Integritas Dataset Autentik UCI, Keterbatasan Klinis, & Penyelarasan Literatur (FKM UI / PNPK POGI 2021)")
+        st.markdown(f"**Sitasi Sumber Data:** {UCI_CITATION}")
+        age_eda = audit_summary.get("eda_extreme_age_findings", {})
         st.markdown(
-            """
-            Berdasarkan **Pedoman Nasional Pelayanan Kedokteran (PNPK) POGI — Diagnosis dan Tata Laksana Preeklamsia**:
-            1. **Kriteria Hemodinamik Waspada Dini:**
-               - Tekanan darah sistolik $\\ge 140\\text{ mmHg}$ atau diastolik $\\ge 90\\text{ mmHg}$ setelah usia kehamilan 20 minggu.
-               - Nilai **Mean Arterial Pressure (MAP) $> 90\\text{ mmHg}$** atau kenaikan longitudinal $\\Delta\\text{MAP} \\ge 12\\text{ mmHg}$ dari baseline trimester pertama merupakan penanda dini vasospasme sistemik.
-            2. **Stratifikasi Risiko & Intervensi:**
-               - **Risiko Rendah ($< 15\\%$):** ANC rutin minimal 6 kali kunjungan di FKTP, pemantauan kurva MAP pada Buku KIA, dan edukasi tanda bahaya kehamilan.
-               - **Risiko Sedang ($15\\% - 40\\%$):** Inisiasi profilaksis **Aspirin dosis rendah (80–150 mg/hari)** malam hari dimulai sebelum usia kehamilan 16 minggu hingga 36 minggu, disertai suplementasi **Kalsium 1.000–1.500 mg/hari**.
-               - **Risiko Tinggi ($> 40\\%$):** Rujukan terencana/segera ke fasilitas **RSUD PONEK (Sp.OG)** untuk pemeriksaan laboratorium organ target (trombosit, kreatinin serum, SGOT/SGPT, PCR urin) dan **USG Doppler Arteri Uterina (`UtAPI`)**.
+            f"""
+            - **Dimensi Mentah:** `{audit_summary.get('raw_rows', 1014)}` baris × `{audit_summary.get('raw_cols', 7)}` kolom (`0` nilai kosong).
+            - **Deduplikasi Penuh:** `{audit_summary.get('duplicate_rows_removed', 562)}` baris duplikat identik dihapus untuk mencegah *duplicate leakage* &rarr; tersisa `{audit_summary.get('post_dedup_rows', 452)}` baris unik.
+            - **Clinical Boundary Validation (CBV):** `{audit_summary.get('cbv_invalid_bp_count', 0)}` pelanggaran `SystolicBP <= DiastolicBP` dan `{audit_summary.get('cbv_invalid_hr_count', 1)}` anomali ekstrem (`HeartRate = 7` bpm) dikeluarkan &rarr; **`{audit_summary.get('clean_rows', 451)}` baris bersih** (`Train = 360`, `Test = 91`).
+            - **Temuan EDA Usia Ekstrem (Dipertahankan Tanpa Manipulasi Diam-Diam):**
+              - `Age < 15`: **`{age_eda.get('age_lt_15_count', 30)}` observasi** (rentang `10–14` tahun).
+              - `Age > 50`: **`{age_eda.get('age_gt_50_count', 45)}` observasi** (rentang `51–70` tahun).
+              - Temuan ini didokumentasikan secara transparan sebagai bahan diskusi validasi domain klinis bersama mahasiswa Kedokteran (FK) & bidan.
             """
         )
 
-    with col_team:
-        st.markdown("### 🎓 Informasi Identitas Akademik")
-        st.markdown(
-            """
-            <div class="profile-card">
-                <h4 style="color:#00D2BA !important; margin-top:0;">👨‍💻 Profil Pengembang Sistem</h4>
-                <table>
-                    <tr><th>Atribut</th><th>Keterangan</th></tr>
-                    <tr><td><b>Nama Pengembang</b></td><td><b>Nayyara Rauf Ghani Al Khayri</b></td></tr>
-                    <tr><td><b>NIM</b></td><td><code>A11.2024.16055</code></td></tr>
-                    <tr><td><b>Program Studi</b></td><td>Teknik Informatika (S1)</td></tr>
-                    <tr><td><b>Fakultas</b></td><td>Fakultas Ilmu Komputer (FIK)</td></tr>
-                    <tr><td><b>Perguruan Tinggi</b></td><td><b>Universitas Dian Nuswantoro (UDINUS)</b></td></tr>
-                    <tr><td><b>Mata Kuliah</b></td><td>Data Mining — Ujian Tengah Semester (UTS)</td></tr>
-                    <tr><td><b>Nama Produk</b></td><td><b>MATERNA-AI v2.5</b> (<i>Multi-Tier Preeclampsia CDSS</i>)</td></tr>
-                </table>
-            </div>
-            """,
-            unsafe_allow_html=True,
+        st.info(
+            "Dataset Maternal Health Risk UCI hanya merekam 6 parameter klinis dasar (Age, SystolicBP, DiastolicBP, BS, BodyTemp, HeartRate) "
+            "dan TIDAK memuat hasil pemeriksaan proteinuria urin, usia kehamilan, paritas, trombosit, kreatinin, atau USG Doppler. "
+            "Oleh karena itu, prediksi kelas risiko merepresentasikan skrining risiko kesehatan maternal umum berbasis hipertensi/MAP "
+            "dan hiperglikemia sebagai indikator dini komplikasi preeklamsia serta diabetes gestasional di tingkat FKTP."
         )
 
-    st.markdown("---")
-    st.markdown("### 🤝 Matriks Pembagian Fitur Tim (*Brainstorming & Arsitektur Modul*)")
-    f_col1, f_col2, f_col3 = st.columns(3)
-    with f_col1:
         st.markdown(
             """
-            <div class="tier-box tier-box-t1">
-                <h4>Fitur A — Tier 1 Non-Lab Screening</h4>
-                <p><b>Fokus: Skrining Dasar Fasilitas Kesehatan Primer</b></p>
-                <ul>
-                    <li>Akuisisi 12 variabel anamnesis & fisik dasar (Usia Ibu, Usia Kehamilan, Gravida, Nullipara, Jarak Hamil, IMT, LILA).</li>
-                    <li>Otomatisasi kalkulasi hemodinamik <b>Mean Arterial Pressure (MAP)</b> & <i>Pulse Pressure</i>.</li>
-                    <li>Penapisan cepat untuk Bidan Puskesmas Pembantu & Posyandu tanpa alat laboratorium.</li>
-                </ul>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-    with f_col2:
-        st.markdown(
+            | Rujukan Akademik / Klinis | Fokus Kajian | Keterkaitan & Adaptasi pada MATERNA-AI (FKTP) |
+            | :--- | :--- | :--- |
+            | **D. Amelia dkk.** (Studi Doktoral FKM UI — *Kesmas: National Public Health Journal*) `[TODO: VERIFIKASI SITASI & DOI FINAL JURNAL FKM UI]` | Pemanfaatan pembelajaran mesin untuk memperkuat skrining preeklamsia di fasilitas layanan primer Indonesia. | Mendukung fokus MATERNA-AI pada alat bantu triase dini di Puskesmas/Klinik Pratama yang hanya memiliki tensimeter, termometer (°C), dan cek glukosa kapiler (mg/dL), bukan menunggu biomarker RS rujukan. |
+            | **PNPK POGI (2021)** — *Diagnosis dan Tata Laksana Preeklamsia* | Ambang hipertensi kehamilan (`>= 140/90` mmHg), hipertensi berat (`>= 160/110` mmHg), dan protokol rujukan berjenjang FKTP &rarr; Sp.OG. | Menjadi landasan aturan deterministik **Clinical Safety Net** pada lapisan inferensi untuk mengeskalasi pasien hipertensi ke status Risiko Tinggi secara transparan. |
             """
-            <div class="tier-box tier-box-t2">
-                <h4>Fitur B — Tier 2 Biomarker & Doppler</h4>
-                <p><b>Fokus: Evaluasi Organ Target di RSUD Rujukan</b></p>
-                <ul>
-                    <li>Integrasi biomarker fungsi ginjal (Proteinuria Dipstick, Rasio Protein/Kreatinin Urin, Kreatinin Serum, Asam Urat).</li>
-                    <li>Evaluasi hematologi & fungsi hepar (Hitung Trombosit, SGOT/AST, SGPT/ALT) untuk deteksi sindrom HELLP.</li>
-                    <li>Integrasi indeks resistensi vaskular plasenta <b>USG Doppler Arteri Uterina (UtAPI)</b>.</li>
-                </ul>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-    with f_col3:
-        st.markdown(
-            """
-            <div class="tier-box" style="border-left: 6px solid #E63946;">
-                <h4>Fitur C — Longitudinal Trajectory & XAI</h4>
-                <p><b>Fokus: Pelacakan Antar-Kunjungan ANC & Transparansi AI</b></p>
-                <ul>
-                    <li>Pelacakan dinamika longitudinal $\\Delta\\text{SBP}$, $\\Delta\\text{DBP}$, $\\Delta\\text{MAP}$, dan laju kenaikan berat badan per minggu.</li>
-                    <li>Stratifikasi subtipe klinis <i>Early-Onset</i> ($<34$ minggu) vs <i>Late-Onset</i> ($\\ge 34$ minggu).</li>
-                    <li>Modul <b>Explainable AI (SHAP Waterfall & LIME)</b> serta generator Surat Rujukan PDF otomatis.</li>
-                </ul>
-            </div>
-            """,
-            unsafe_allow_html=True,
         )
 
-
-# ==============================================================================
-# 4. FUNGSI UTAMA (MAIN ENTRY POINT)
-# ==============================================================================
-def main() -> None:
-    configure_page_and_styles()
-
-    # Muat seluruh artefak dengan caching (<1 detik setelah pemuatan awal)
-    model_bundle = load_model_bundle()
-    df_clinical = load_csv_safe(str(DATA_DIR / "preeclampsia_clinical_dataset.csv"))
-    eval_df = load_csv_safe(str(REPORTS_DIR / "evaluation_results.csv"))
-    all_exp_df = load_csv_safe(str(REPORTS_DIR / "all_experiment_results.csv"))
-    acrfs_df = load_csv_safe(str(LOGS_DIR / "acrfs_feature_ranking.csv"))
-    metrics_summary = load_json_safe(str(LOGS_DIR / "metrics_summary.json"))
-
-    # Sidebar Navigation
-    st.sidebar.markdown("## 🩺 MATERNA-AI CDSS")
-    st.sidebar.caption(
-        "Multi-Tier Clinical Decision Support System for Early Preeclampsia Prediction & Risk Trajectory"
-    )
-    st.sidebar.markdown("---")
-
-    menu_options = [
-        "🏠 1. Overview & Arsitektur Sistem",
-        "📊 2. Eksplorasi Dataset Klinis",
-        "🔍 3. Seleksi Fitur Klinis (ACRFS)",
-        "📈 4. Evaluasi & Komparasi 4 Model",
-        "🩺 5. Simulator Skrining Pasien (Dual-Engine: Tier 1 & Tier 2)",
-        "📑 6. Panduan Klinis POGI & Informasi Tim",
-    ]
-    selected_menu = st.sidebar.radio("Navigasi Halaman CDSS:", options=menu_options, index=0)
-
-    st.sidebar.markdown("---")
-    best_model_name = metrics_summary.get("best_model_name", "Naive Bayes")
-    st.sidebar.markdown(
-        f"**📌 Status Mesin Prediktif**\n"
-        f"- **Model Terbaik:** `{best_model_name}`\n"
-        f"- **Bundle Artefak:** `models/best_model.joblib`\n"
-        f"- **Status:** {'🟢 Siap Inferensi (<1 dtk)' if model_bundle.get('available') else '🔴 Tidak Tersedia'}"
-    )
-    st.sidebar.markdown("---")
-    st.sidebar.caption(
-        "**Pengembang:**\n"
-        "Nayyara Rauf Ghani Al Khayri\n"
-        "NIM: `A11.2024.16055`\n"
-        "Teknik Informatika — UDINUS"
-    )
-
-    if selected_menu == menu_options[0]:
-        render_page_1_overview(df_clinical, eval_df, metrics_summary)
-    elif selected_menu == menu_options[1]:
-        render_page_2_dataset_exploration(df_clinical, metrics_summary)
-    elif selected_menu == menu_options[2]:
-        render_page_3_feature_selection(df_clinical, acrfs_df)
-    elif selected_menu == menu_options[3]:
-        render_page_4_model_evaluation(eval_df, all_exp_df)
-    elif selected_menu == menu_options[4]:
-        render_page_5_patient_simulator(model_bundle)
-    elif selected_menu == menu_options[5]:
-        render_page_6_clinical_guide_and_team()
+        doc_c1, doc_c2 = st.columns(2)
+        with doc_c1:
+            if CLINICAL_PROTOCOL_PATH.exists():
+                st.download_button(
+                    label="Unduh Protokol & Wawancara Validasi Klinis FK / Bidan (.md)",
+                    data=CLINICAL_PROTOCOL_PATH.read_text(encoding="utf-8"),
+                    file_name="clinical_validation_protocol_fk_bidan.md",
+                    mime="text/markdown",
+                    width="stretch",
+                )
+        with doc_c2:
+            if FKM_UI_BENCHMARK_PATH.exists():
+                st.download_button(
+                    label="Unduh Tabel Benchmark Literatur FKM UI (.md)",
+                    data=FKM_UI_BENCHMARK_PATH.read_text(encoding="utf-8"),
+                    file_name="fkm_ui_literature_benchmark.md",
+                    mime="text/markdown",
+                    width="stretch",
+                )
 
 
 if __name__ == "__main__":

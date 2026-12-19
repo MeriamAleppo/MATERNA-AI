@@ -1,0 +1,7 @@
+ACRFS_Order,Fitur,|r| Pearson,Rank_Pearson,Mutual_Info,Rank_MI,Chi2_Score,Rank_Chi2,R_final
+1,BS,0.5463,1,0.2397,1,32.7127,1,1.0
+2,MAP,0.2963,2,0.1486,2,3.6366,3,2.3333
+3,BodyTemp,0.2456,3,0.0155,5,12.9999,2,3.3333
+4,HeartRate,0.2362,4,0.1082,3,2.7451,4,3.6667
+5,Age,0.1833,6,0.089,4,2.2911,5,5.0
+6,PulsePressure,0.2216,5,0.0,6,1.3188,6,5.6667

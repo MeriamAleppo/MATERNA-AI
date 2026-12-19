@@ -1,0 +1,75 @@
+{
+  "dataset_citation": "Marzia Ahmed & Mohammod Abul Kashem (2020). Maternal Health Risk Data Set. UCI Machine Learning Repository (ID 863). DOI: 10.24432/C5DP5D",
+  "raw_rows": 1014,
+  "raw_cols": 7,
+  "missing_values": {
+    "Age": 0,
+    "SystolicBP": 0,
+    "DiastolicBP": 0,
+    "BS": 0,
+    "BodyTemp": 0,
+    "HeartRate": 0,
+    "RiskLevel": 0
+  },
+  "raw_class_counts": {
+    "low risk": 406,
+    "mid risk": 336,
+    "high risk": 272
+  },
+  "duplicate_rows_removed": 562,
+  "post_dedup_rows": 452,
+  "cbv_invalid_bp_count": 0,
+  "cbv_invalid_hr_count": 1,
+  "cbv_removed_records": [
+    {
+      "Age": 16,
+      "SystolicBP": 120,
+      "DiastolicBP": 75,
+      "BS": 7.9,
+      "BodyTemp": 98.0,
+      "HeartRate": 7,
+      "RiskLevel": "low risk"
+    }
+  ],
+  "clean_rows": 451,
+  "clean_class_counts": {
+    "low risk": 233,
+    "high risk": 112,
+    "mid risk": 106
+  },
+  "eda_extreme_age_findings": {
+    "age_lt_15_count": 30,
+    "age_lt_15_min": 10.0,
+    "age_lt_15_max": 14.0,
+    "age_lt_15_classes": {
+      "low risk": 14,
+      "mid risk": 9,
+      "high risk": 7
+    },
+    "age_gt_50_count": 45,
+    "age_gt_50_min": 51.0,
+    "age_gt_50_max": 70.0,
+    "age_gt_50_classes": {
+      "low risk": 24,
+      "high risk": 13,
+      "mid risk": 8
+    },
+    "age_15_to_50_count": 376,
+    "note": "Observasi Age < 15 dan Age > 50 dipertahankan apa adanya setelah deduplikasi & CBV agar distribusi data autentik UCI tidak dimanipulasi diam-diam, dan dicatat sebagai temuan EDA untuk diskusi validasi domain klinis."
+  },
+  "split_80_20": {
+    "random_state": 42,
+    "train_rows": 360,
+    "test_rows": 91,
+    "train_class_counts": {
+      "Low Risk": 186,
+      "Mid Risk": 85,
+      "High Risk": 89
+    },
+    "test_class_counts": {
+      "Low Risk": 47,
+      "Mid Risk": 21,
+      "High Risk": 23
+    }
+  }
+}

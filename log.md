@@ -1,26 +1,21 @@
-# Catatan Riwayat Eksperimen & Revisi Fitur — MATERNA-AI
+# Catatan Riwayat Eksperimen & Revisi Metodologis — MATERNA-AI
 **Peneliti:** Nayyara Rauf Ghani Al Khayri (`A11.2024.16055`)  
-**Proyek:** Sistem Pendukung Keputusan Klinis Bertingkat untuk Prediksi Dini Preeklamsia (*Multi-Tier CDSS*)
+**Proyek:** Sistem Pendukung Keputusan Klinis (CDSS) Triase Skrining Dini Risiko Maternal di FKTP  
 
 ---
 
 ## Riwayat Iterasi Eksperimen
 
-| Versi | Tanggal | Fokus Eksperimen & Modul Fitur | Perubahan Utama | Hasil Kunci (Recall / ROC-AUC) |
+| Versi | Tanggal | Fokus Eksperimen & Sumber Data | Perubahan Metodologis Utama | Hasil Kunci Terverifikasi |
 | :--- | :--- | :--- | :--- | :--- |
-| **v1.0** | 2026-10-18 | **Baseline Fitur A (MHS 1)**: Skrining Dasar Faskes Primer (*Tier 1*) | Menggunakan 15 fitur anamnesis, antropometri (LILA, IMT), dan rekayasa fitur $\text{MAP} = \frac{\text{SBP} + 2\cdot\text{DBP}}{3}$. | Recall: **90.28%** \| ROC-AUC: **0.9601** |
-| **v1.5** | 2026-10-24 | **Integrasi Fitur B (MHS 2)**: *Longitudinal Trajectory Tracking* | Menambahkan 7 fitur dinamika antar-kunjungan ANC ($\Delta\text{SBP}$, $\Delta\text{DBP}$, $\Delta\text{MAP}$, laju kenaikan BB/minggu, progresivitas edema). | Recall: **93.06%** \| ROC-AUC: **0.9910** |
-| **v2.5** | 2026-10-31 | **Full Multi-Tier CDSS Upgrade (SMOTE-NC, Ensemble XGBoost/LightGBM, ACRFS, XAI SHAP/LIME, PDF & FastAPI)** | Integrasi Fitur C (*Tier 2 Biomarker*), oversampling `SMOTE-NC` pada training fold, perluasan ensemble (`XGBoost`, `LightGBM`), XAI SHAP Waterfall, POGI Rule Engine, dan Generator PDF Rujukan. | Best Model (**Naive Bayes**): Recall **98.61%**, Specificity **99.40%**, ROC-AUC **0.9993** |
+| **v3.1 (Aktif)** | 2026-12-11 | **Mitigasi *Mid Risk*, Kalibrasi Isotonik (`Multiclass_ECE`), & Antarmuka 2 Tab FKTP (`Batch CSV` + 3 Vignet)** | Penyetelan *cost-matrix* `class_weight`, `CalibratedClassifierCV` (Sigmoid vs Isotonic, termasuk varian `CW 1:1.5:1.5 + Isotonic`), & **OOF Threshold Tuning** (`OOFThresholdClassifier`) bebas *data leakage* pada `S2_Pruned_MAP_6Fitur` dan `S3_ACRFS_Top5`; pelacakan `Multiclass_Brier_Score`, `Multiclass_ECE`, & `ECE_High_Risk`; grafik evaluasi 300 dpi (3-panel *confusion matrix* sebelum vs sesudah tuning); antarmuka Streamlit 2 tab operasional utama (3 Vignet Kasus A/B/C, Surat Rujukan `.txt`/`.csv`, *Batch CSV* Poli KIA) + panel ekspander riset; protokol 4 pertanyaan FK/Bidan siap Subbab 2.3 & matriks FKM UI. | **Model Aktif (`S2_Pruned_MAP_6Fitur`, `SVM + Isotonic + OOF Balanced` [`tau_high=0.30, tau_mid=0.27`]):** `CV F1-Macro = 0.6229`, `Test Acc = 72.53%`, `Test F1-Macro = 0.6279`, `Recall Mid = 19.05%` (vs `14.29%`), `Recall High = 86.96%`, `MC Brier = 0.4128`, `MC ECE = 0.0540`, `ECE High = 0.0273` (-42,2% vs `0.0472`). (**Mode *Mid-Sensitivity* [`tau_high=0.30, tau_mid=0.23`]:** `Recall Mid = 28.57%`, `Recall High = 86.96%`). |
+| **v3.0** | 2026-12-10 | **Refaktorisasi Dataset Autentik UCI (ID 863) — Zero Data Leakage** | Migrasi penuh ke data autentik **UCI Maternal Health Risk** (`1.014` &rarr; `452` unik &rarr; `451` bersih pasca-CBV); dokumentasi EDA `75` usia ekstrem; split 80:20 (`Train=360, Test=91`); VIF & ACRFS di `X_train`; XAI *Exact Coalition Shapley*; *Clinical Safety Net* PNPK POGI 2021. | Model dasar terbaik (`S1 SVM RBF`): `Test Acc = 70.33%`, `Test F1-Macro = 0.6267`, `Recall High = 78.26%`, `ECE = 0.0814`. |
 
 ---
 
-## Ringkasan Komparasi 6 Model Klasifikasi (4 Standar + 2 Ensemble dengan SMOTE-NC)
+## Ringkasan Audit & Verifikasi Single-Dataset Architecture v3.1 (2026-12-11)
 
-| Model | Kategori | File Artefak | Test Accuracy | Recall (Sensitivitas) | Specificity | F1-Score | ROC-AUC | Status Target PRD |
-| :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Decision Tree** | Standar (4 Model Inti) | `models/decision_tree_model.joblib` | 92.08% | **90.28%** | 92.86% | 87.25% | **0.9709** | TERCAPAI (>=88%) |
-| **KNN** | Standar (4 Model Inti) | `models/knn_model.joblib` | 98.75% | **97.22%** | 99.40% | 97.90% | **0.9990** | TERCAPAI (>=88%) |
-| **Naive Bayes** | Standar (4 Model Inti) | `models/naive_bayes_model.joblib` | 99.17% | **98.61%** | 99.40% | 98.61% | **0.9993** | TERCAPAI (>=88%) |
-| **SVM** | Standar (4 Model Inti) | `models/svm_model.joblib` | 99.17% | **97.22%** | 100.00% | 98.59% | **0.9994** | TERCAPAI (>=88%) |
-| **XGBoost** | Perluasan Ensemble | `models/xgboost_model.joblib` | 99.17% | **97.22%** | 100.00% | 98.59% | **0.9996** | TERCAPAI (>=88%) |
-| **LightGBM** | Perluasan Ensemble | `models/lightgbm_model.joblib` | 98.75% | **95.83%** | 100.00% | 97.87% | **0.9998** | TERCAPAI (>=88%) |
+1. **Kebijakan Single-Dataset Architecture:** Seluruh pemodelan, evaluasi, dan aplikasi FKTP beroperasi 100% di atas **1 dataset publik tunggal** (`data/Maternal Health Risk Data Set.csv`, UCI ID 863, DOI: `10.24432/C5DP5D`), tanpa dataset sekunder maupun data bangkitan sintetis.
+2. **Integritas Data UCI (`reports/uci_audit_summary.json`):** `1.014` baris mentah (`0` missing) &rarr; `452` pasca-deduplikasi &rarr; `451` pasca-CBV (`Train=360`, `Test=91`).
+3. **Perbandingan Tuning *Mid Risk* & Kalibrasi (`reports/mid_risk_tuning_results.csv`):** Kalibrasi isotonik + OOF threshold pada `S2_Pruned_MAP_6Fitur` meningkatkan `Test F1-Macro` (`0.6059` &rarr; `0.6279`), `Test Accuracy` (`71.43%` &rarr; `72.53%`), `Recall Mid Risk` (`14.29%` &rarr; `19.05%` [Balanced] / `28.57%` [Mid-Sensitivity]), `Recall High Risk` (`82.61%` &rarr; `86.96%`), sekaligus menurunkan `ECE High Risk` (`0.0472` &rarr; `0.0273`; `Multiclass ECE = 0.0540`; `Multiclass Brier = 0.4128`).
+4. **Operasional FKTP & Uji Otomatis:** Ekspor Surat Rujukan Ringkas (`.txt`/`.csv`), pemrosesan *Batch CSV* Poli KIA, kompilasi `src/app.py`, dan seluruh 13 unit test `tests/test_pipeline.py` diverifikasi lulus 100%.
