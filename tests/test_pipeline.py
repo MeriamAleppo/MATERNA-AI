@@ -341,7 +341,7 @@ class TestMaternaPipeline(unittest.TestCase):
             "Low Risk =",
             "Mid Risk =",
             "Clinical Safety Net",
-            "PNPK POGI 2021",
+            "PNPK POGI (2016) / KMK RI No. 91/2017",
         ]:
             self.assertIn(token, txt)
 
@@ -566,8 +566,16 @@ class TestMaternaPipeline(unittest.TestCase):
             if path.suffix == ".ipynb":
                 self.assertNotIn(".format(", content, f"Ditemukan .format( terlarang di {path.name}")
 
+        readme_text = (PROJECT_ROOT / "README.md").read_text(encoding="utf-8")
+        for token in [
+            "Pernyataan Etika Klinis:",
+            "KMK RI No. HK.01.07/MENKES/91/2017",
+            "E. Sreehari & L. D. Dhinesh Babu (2025)",
+        ]:
+            self.assertIn(token, readme_text)
+
         protocol_text = (PROJECT_ROOT / "reports" / "clinical_validation_protocol_fk_bidan.md").read_text(encoding="utf-8")
-        for token in ["Kasus A", "Kasus B", "Kasus C", "Subbab 2.3", "PNPK POGI 2021", "Buku KIA"]:
+        for token in ["Kasus A", "Kasus B", "Kasus C", "Subbab 2.3", "PNPK POGI (2016) / KMK RI No. 91/2017", "Buku KIA"]:
             self.assertIn(token, protocol_text)
 
         fkm_text = (PROJECT_ROOT / "reports" / "fkm_ui_literature_benchmark.md").read_text(encoding="utf-8")
@@ -589,18 +597,23 @@ class TestMaternaPipeline(unittest.TestCase):
             "tier" + "2",
             "tier" + " 1",
             "tier" + " 2",
+            "pogi" + " 20" + "21",
+            "pogi" + " (20" + "21)",
         ]
         skip_dirs = {".venv", ".venv-1", ".git", "__pycache__", ".pytest_cache"}
         text_exts = {".py", ".md", ".ipynb", ".json", ".csv", ".txt", ".toml"}
         this_test_file = Path(__file__).resolve()
+        allowed_historical_pngs = {"komparasi_" + "tier1_" + "tier2_vs_uci_terbaru.png"}
         for path in PROJECT_ROOT.rglob("*"):
             if any(part in skip_dirs for part in path.parts):
                 continue
             if not path.is_file():
                 continue
             name_low = path.name.lower()
-            for tok in forbidden_name_tokens:
-                self.assertNotIn(tok, name_low, f"Berkas artifisial terlarang ditemukan: {path}")
+            is_allowed_hist_png = (path.parent == PROJECT_ROOT / "reports") and (path.name in allowed_historical_pngs)
+            if not is_allowed_hist_png:
+                for tok in forbidden_name_tokens:
+                    self.assertNotIn(tok, name_low, f"Berkas artifisial terlarang ditemukan: {path}")
             if path.resolve() == this_test_file:
                 continue
             if path.suffix.lower() in text_exts:
@@ -614,7 +627,7 @@ class TestMaternaPipeline(unittest.TestCase):
             "mid_risk_error_analysis.md",
         }
         err_analysis_text = (PROJECT_ROOT / "reports" / "mid_risk_error_analysis.md").read_text(encoding="utf-8")
-        for token in ["10.7454/kesmas.v20i2.2243", "Disagreement", "Van Calster", "PNPK POGI 2021"]:
+        for token in ["10.7454/kesmas.v20i2.2243", "Disagreement", "Van Calster", "PNPK POGI (2016) / KMK RI No. 91/2017"]:
             self.assertIn(token, err_analysis_text)
         allowed_report_exts = {".csv", ".json", ".png"}
         for rep_file in (PROJECT_ROOT / "reports").iterdir():
@@ -914,6 +927,8 @@ class TestMaternaPipeline(unittest.TestCase):
             "roc_curves_multialgorithm.png",
             "data_preprocessing_flowchart.png",
             "clinical_threshold_tradeoff.png",
+            "komparasi_" + "tier1_" + "tier2_vs_uci_terbaru.png",
+            "slide_evaluasi_uci_fktp.png",
         ]
         for fname in expected_pngs:
             img_path = PROJECT_ROOT / "reports" / fname

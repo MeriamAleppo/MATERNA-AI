@@ -1,6 +1,7 @@
 # Audit Kuantitatif *Irreducible Feature Overlap* & *Error Analysis* Kelas *Mid Risk* (Bab IV)
 
-**Proyek:** MATERNA-AI (Kelompok Studi A11.4507 — Universitas Dian Nuswantoro)  
+**Proyek:** MATERNA-AI (Kelompok Studi A11.4507 — Fakultas Ilmu Komputer / Fakultas Teknologi Cerdas, Universitas Dian Nuswantoro)  
+**Tim Peneliti:** 1. M. Jottie Ramadhan Putu Sigit (`A11.2024.16048`) · 2. Nayyara Rauf Ghani Al Khayri (`A11.2024.16055`) · 3. Yola Enova Sabilla (`A11.2024.16049`) · 4. Najwa Handaria Suparna (`A11.2024.16039`)  
 **Dataset Tunggal Autentik:** Marzia Ahmed & Mohammod Abul Kashem (2020). Maternal Health Risk Data Set. UCI Machine Learning Repository (ID 863). DOI: 10.24432/C5DP5D (`451` unik bersih: `Train = 360`, `Test = 91`)  
 **Ruang Fitur Utama:** `S2_Pruned_MAP_6Fitur` (`Age`, `BS`, `BodyTemp`, `HeartRate`, `MAP`, `PulsePressure`; `VIF <= 1.3048`)  
 **Protokol Anti-Kebocoran:** Kapoor & Narayanan (2023), *Patterns*, DOI: `10.1016/j.patter.2023.100804`
@@ -49,7 +50,7 @@ Secara kuantitatif, pada **`X_train`**, **`81.2%`** pasien *Mid Risk* **tidak me
 ### Keterkaitan dengan Keterbatasan Dataset UCI & Studi Doktoral FKM UI
 1. **Variabel Klinis yang Tidak Tersedia di UCI:** Dataset publik UCI hanya memuat 6 tanda vital dasar (`Age`, `SystolicBP`, `DiastolicBP`, `BS`, `BodyTemp`, `HeartRate`) dan **tidak memiliki** proteinuria urin (*dipstick*), usia kehamilan (trimester/minggu), paritas/primigravida, indeks massa tubuh (IMT) pra-hamil, riwayat hipertensi/DM sebelumnya, maupun riwayat keluarga.
 2. **Benchmark Studi Layanan Primer Indonesia (FKM UI):** Studi doktoral **Dwirani Amelia, Asri Adisasmita, Kemal N. Siregar, & Detty Siti Nurdiati (2025)** (*Kesmas: Jurnal Kesehatan Masyarakat Nasional*, Vol. 20 No. 2, pp. 147–156, DOI: `10.7454/kesmas.v20i2.2243`) menegaskan bahwa bahkan pada data rekam medis primer Indonesia dengan IMT pra-hamil, primigravida, riwayat hipertensi/DM, dan kebiasaan merokok (`n = 638` bersih dari `2.250` kehamilan), pemisahan risiko preeklamsia masih menuntut penyesuaian ambang keputusan (`threshold = 0.43`, Sensitivitas `67,50%`, Spesifisitas `57,23%`, AUC `0,67–0,68`). Hal ini selaras dengan hasil **MATERNA-AI** bahwa penyesuaian aturan keputusan berbasis risiko klinis (*Cost-Sensitive Bayes* / *OOF Threshold*) sangat esensial untuk mencegah *Mid-Risk Collapse*.
-3. **Kepatuhan PNPK POGI 2021:** Karena batas tumpang-tindih fisiologis tinggi, sistem tetap menyematkan *Clinical Safety Net* deterministik (`TD >= 140/90 mmHg` &rarr; eskalasi wajib `High Risk`) agar keselamatan rujukan preeklamsia tidak pernah bergantung semata pada probabilitas model ML.
+3. **Kepatuhan PNPK POGI (2016) / KMK RI No. 91/2017:** Karena batas tumpang-tindih fisiologis tinggi, sistem tetap menyematkan *Clinical Safety Net* deterministik (`TD >= 140/90 mmHg` &rarr; eskalasi wajib `High Risk`) agar keselamatan rujukan preeklamsia tidak pernah bergantung semata pada probabilitas model ML.
 
 ---
 

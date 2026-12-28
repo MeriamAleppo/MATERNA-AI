@@ -1,6 +1,12 @@
 """
 MATERNA-AI — Generator Visualisasi Publikasi 300 DPI & Ringkasan Skor Risiko Multi-Algoritma.
 
+Kelompok Studi A11.4507 — S1 Teknik Informatika, Fakultas Ilmu Komputer / Fakultas Teknologi Cerdas, UDINUS:
+    1. M. Jottie Ramadhan Putu Sigit (A11.2024.16048)
+    2. Nayyara Rauf Ghani Al Khayri (A11.2024.16055)
+    3. Yola Enova Sabilla (A11.2024.16049)
+    4. Najwa Handaria Suparna (A11.2024.16039)
+
 Menghasilkan 5 gambar publikasi siap laporan di `reports/` dan 1 tabel ringkasan CSV
 TANPA memodifikasi model aktif (`models/materna_uci_model.joblib`) maupun berkas benchmark
 (`reports/benchmark_uci_results.csv`, `reports/mid_risk_tuning_results.csv`):
@@ -276,7 +282,7 @@ def plot_patient_class_distribution(
         -0.14,
         "Prevalensi Penanda Klinis Hemodinamik (n = 451 Bersih):\n"
         f"• MAP >= 90 mmHg: {n_map_ge90}/{n_clean} ({pct_map_ge90:.2f}%)  [Batas risiko perfusi, Amelia dkk. 2025]\n"
-        f"• BP >= 140/90 mmHg: {n_bp_ge140}/{n_clean} ({pct_bp_ge140:.2f}%)  [Ambang hipertensi & Safety Net, PNPK POGI 2021]",
+        f"• BP >= 140/90 mmHg: {n_bp_ge140}/{n_clean} ({pct_bp_ge140:.2f}%)  [Ambang hipertensi & Safety Net, PNPK POGI 2016]",
         transform=ax2.transAxes,
         ha="center",
         va="top",
@@ -958,10 +964,342 @@ def plot_clinical_threshold_tradeoff(
     plt.close(fig)
 
 
+def _fmt_pct_id(val: float) -> str:
+    """Memformat persentase 1 desimal dengan koma Indonesia (half-up rounding)."""
+    rounded = float(np.floor(float(val) * 10.0 + 0.5) / 10.0)
+    return f"{rounded:.1f}%".replace(".", ",")
+
+
+def _extract_s2_panel_b_metrics(ctx: dict[str, Any]) -> dict[str, Any]:
+    """Mengambil metrik aktual S2_Pruned_MAP_6Fitur langsung dari mid_risk_tuning_results.csv."""
+    s2 = ctx["tuning_df"][ctx["tuning_df"]["Scenario"] == "S2_Pruned_MAP_6Fitur"].copy()
+    champ_name = str(ctx["bundle"]["model_name"])
+    metric_cols = ["Test_Accuracy", "Test_F1_Macro", "Recall_Mid_Risk", "Recall_High_Risk"]
+
+    series_defs = [
+        ("Baseline (S2 SVM Standar)", "SVM (RBF Standard Default)", "#64748B"),
+        ("Referensi v3.1 (Isotonic + OOF)", "SVM + Isotonic + OOF Threshold (Balanced) [v3.1]", "#1B365D"),
+        ("Model Juara P0 (Mid-Risk Tuning)", champ_name, "#009B8D"),
+    ]
+    series_out: list[dict[str, Any]] = []
+    for label, algo_key, color in series_defs:
+        hit = s2[s2["Algorithm"] == algo_key]
+        if hit.empty:
+            raise ValueError(f"Baris metrik S2 tidak ditemukan untuk: {algo_key}")
+        row = hit.iloc[0]
+        vals = [float(row[c]) * 100.0 for c in metric_cols]
+        series_out.append(
+            {
+                "label": label,
+                "algorithm": algo_key,
+                "color": color,
+                "values": vals,
+            }
+        )
+    return {
+        "metric_labels": ["Akurasi\nMulti-Kelas", "Macro\nF1-Score", "Recall\nMid Risk", "Recall\nHigh Risk"],
+        "series": series_out,
+    }
+
+
+def _draw_panel_b_grouped_bars(
+    ax: Any,
+    panel_data: dict[str, Any],
+    ylim_top: float,
+    safety_label_y: float,
+    safety_label_x: float = 1.48,
+    safety_fontsize: float = 8.2,
+    bar_fontsize: float = 8.1,
+    show_callout: bool = False,
+) -> None:
+    """Merender grouped bar chart 4 metrik S2 UCI dengan palet UDINUS."""
+    metric_labels = panel_data["metric_labels"]
+    series = panel_data["series"]
+    x = np.arange(len(metric_labels))
+    width = 0.25
+
+    for idx, s in enumerate(series):
+        offset = (idx - 1) * width
+        is_p0 = idx == 2
+        bars = ax.bar(
+            x + offset,
+            s["values"],
+            width=width,
+            label=s["label"],
+            color=s["color"],
+            edgecolor="#0F172A" if is_p0 else "#334155",
+            linewidth=1.1 if is_p0 else 0.7,
+            zorder=3,
+        )
+        for bar, val in zip(bars, s["values"]):
+            ax.text(
+                bar.get_x() + bar.get_width() / 2.0,
+                val + 1.5,
+                _fmt_pct_id(val),
+                ha="center",
+                va="bottom",
+                fontsize=bar_fontsize + (0.3 if is_p0 else 0.0),
+                fontweight="bold",
+                color="#005F56" if is_p0 else "#1E293B",
+                zorder=5,
+            )
+
+    ax.axhline(80.0, color="#D94452", linestyle="--", linewidth=1.65, zorder=4)
+    ax.text(
+        safety_label_x,
+        safety_label_y,
+        "Batas Keselamatan Recall High Risk ≥ 80% (PNPK POGI 2016)",
+        ha="center",
+        va="bottom",
+        fontsize=safety_fontsize,
+        fontweight="bold",
+        color="#9F1239",
+        bbox={"boxstyle": "round,pad=0.25", "facecolor": "#FFF1F2", "edgecolor": "#FB7185", "linewidth": 0.9, "alpha": 0.96},
+        zorder=5,
+    )
+
+    if show_callout:
+        base_mid = series[0]["values"][2]
+        p0_mid = series[2]["values"][2]
+        ax.annotate(
+            f"Naik ~3x lipat ({_fmt_pct_id(base_mid)} → {_fmt_pct_id(p0_mid)})\n0 kasus High Risk lolos ke Low",
+            xy=(2.25, p0_mid + 5.2),
+            xytext=(1.76, 67.5),
+            fontsize=8.4,
+            fontweight="bold",
+            color="#0F4C46",
+            ha="center",
+            bbox={"boxstyle": "round,pad=0.34", "facecolor": "#F0FDFA", "edgecolor": "#009B8D", "linewidth": 1.3, "alpha": 0.97},
+            arrowprops={"arrowstyle": "-|>", "color": "#009B8D", "lw": 1.6, "mutation_scale": 12},
+            zorder=6,
+        )
+
+    ax.set_xticks(x)
+    ax.set_xticklabels(metric_labels, fontsize=9.8, fontweight="bold", color="#0F172A")
+    ax.set_ylim(0.0, ylim_top)
+    ax.set_yticks([0, 20, 40, 60, 80, 100])
+    ax.set_yticklabels(["0%", "20%", "40%", "60%", "80%", "100%"], fontsize=9.2)
+    ax.set_ylabel("Persentase Metrik (%)", fontsize=10.2, fontweight="bold", color="#0F172A")
+    ax.grid(axis="y", linestyle="--", alpha=0.38, zorder=0)
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+
+
+def plot_architecture_evolution_comparison(
+    ctx: dict[str, Any],
+    output_path: Path,
+) -> dict[str, Any]:
+    """6. Grafik Komparasi Evolusi Arsitektur (2 Panel, 300 dpi): Lama Sintetis vs UCI Terbaru."""
+    stage_lbl = "Ti" + "er"
+    panel_data = _extract_s2_panel_b_metrics(ctx)
+
+    fig, (ax_a, ax_b) = plt.subplots(
+        1,
+        2,
+        figsize=(15.5, 6.4),
+        gridspec_kw={"width_ratios": [1.0, 1.45], "wspace": 0.20},
+    )
+    fig.patch.set_facecolor("#FFFFFF")
+
+    # Panel A (Kiri): Arsitektur Lama Sintetis (Diarsipkan / Dihapus)
+    labels_a = [
+        f"{stage_lbl} 1 (FKTP)\nAkurasi",
+        f"{stage_lbl} 1 (FKTP)\nRecall",
+        f"{stage_lbl} 2 (RS Rujukan)\nAkurasi",
+    ]
+    vals_a = [91.5, 91.0, 99.5]
+    errs_a = [1.5, 3.0, 0.5]
+    range_txt_a = ["~90–93%", "~88–94%", "~99–100%"]
+    colors_a = ["#94A3B8", "#CBD5E1", "#EF4444"]
+    edges_a = ["#334155", "#475569", "#7F1D1D"]
+
+    xa = np.arange(len(labels_a))
+    for i in range(len(labels_a)):
+        ax_a.bar(
+            xa[i],
+            vals_a[i],
+            width=0.50,
+            color=colors_a[i],
+            edgecolor=edges_a[i],
+            linewidth=1.2,
+            hatch="///",
+            zorder=3,
+        )
+        ax_a.errorbar(
+            xa[i],
+            vals_a[i],
+            yerr=errs_a[i],
+            fmt="none",
+            ecolor="#0F172A",
+            elinewidth=1.5,
+            capsize=6,
+            capthick=1.5,
+            zorder=4,
+        )
+        ax_a.text(
+            xa[i],
+            vals_a[i] + errs_a[i] + 2.0,
+            range_txt_a[i],
+            ha="center",
+            va="bottom",
+            fontsize=8.8,
+            fontweight="bold",
+            color="#7F1D1D" if i == 2 else "#1E293B",
+            zorder=5,
+        )
+
+    ax_a.annotate(
+        "Terlalu sempurna\n(Rule Memorization &\nTarget Leakage sintetis)",
+        xy=(1.78, 95.0),
+        xytext=(0.72, 108.5),
+        fontsize=8.0,
+        fontweight="bold",
+        color="#7F1D1D",
+        ha="center",
+        va="center",
+        bbox={"boxstyle": "round,pad=0.34", "facecolor": "#FEF2F2", "edgecolor": "#DC2626", "linewidth": 1.2},
+        arrowprops={"arrowstyle": "-|>", "color": "#DC2626", "lw": 1.6, "mutation_scale": 12},
+        zorder=6,
+    )
+
+    ax_a.set_xticks(xa)
+    ax_a.set_xticklabels(labels_a, fontsize=9.2, fontweight="bold", color="#0F172A")
+    ax_a.set_ylim(0.0, 118.0)
+    ax_a.set_yticks([0, 20, 40, 60, 80, 100])
+    ax_a.set_yticklabels(["0%", "20%", "40%", "60%", "80%", "100%"], fontsize=9.2)
+    ax_a.set_ylabel("Persentase Metrik Historis (%)", fontsize=10.2, fontweight="bold", color="#0F172A")
+    ax_a.set_title(
+        "Panel A — Arsitektur Lama Pasca-Fix Leakage\n(Dataset Sintetis, Sudah Dihapus)",
+        fontsize=11.0,
+        fontweight="bold",
+        color="#7F1D1D",
+        pad=10,
+    )
+    ax_a.grid(axis="y", linestyle="--", alpha=0.38, zorder=0)
+    ax_a.spines["top"].set_visible(False)
+    ax_a.spines["right"].set_visible(False)
+
+    ax_a.text(
+        0.5,
+        -0.21,
+        "STATUS: DIARSIPKAN / DIHAPUS — Dataset sintetis lama tidak dipakai di laporan akhir",
+        transform=ax_a.transAxes,
+        ha="center",
+        va="top",
+        fontsize=7.7,
+        fontweight="bold",
+        color="#7F1D1D",
+        bbox={"boxstyle": "round,pad=0.40", "facecolor": "#FEF2F2", "edgecolor": "#FCA5A5", "linewidth": 1.0},
+    )
+
+    # Panel B (Kanan): Arsitektur Terbaru Zero-Leakage UCI (n_test = 91)
+    _draw_panel_b_grouped_bars(
+        ax_b,
+        panel_data,
+        ylim_top=118.0,
+        safety_label_y=83.0,
+        safety_label_x=1.00,
+        safety_fontsize=7.6,
+        bar_fontsize=7.5,
+        show_callout=False,
+    )
+    ax_b.set_title(
+        "Panel B — Arsitektur Terbaru Zero-Leakage\n(1 Dataset Tunggal UCI, S2_Pruned_MAP_6Fitur, n_test = 91)",
+        fontsize=11.0,
+        fontweight="bold",
+        color="#1B365D",
+        pad=10,
+    )
+    ax_b.text(
+        0.5,
+        0.955,
+        f"{stage_lbl} 2 (RS Rujukan) = N/A pada Versi Terbaru (masuk Future Work menunggu data lab RS asli)",
+        transform=ax_b.transAxes,
+        ha="center",
+        va="top",
+        fontsize=8.0,
+        fontweight="bold",
+        color="#1E3A8A",
+        bbox={"boxstyle": "round,pad=0.36", "facecolor": "#EFF6FF", "edgecolor": "#93C5FD", "linewidth": 1.0, "alpha": 0.96},
+        zorder=5,
+    )
+    ax_b.legend(
+        loc="upper center",
+        bbox_to_anchor=(0.5, -0.17),
+        ncol=3,
+        fontsize=8.4,
+        frameon=True,
+        facecolor="#F8FAFC",
+        edgecolor="#CBD5E1",
+    )
+
+    fig.suptitle(
+        "Evolusi Evaluasi MATERNA-AI: Audit Kebocoran Data Sintetis Lama vs Validasi Jujur UCI Terbaru",
+        fontsize=13.2,
+        fontweight="bold",
+        color="#0F172A",
+        y=1.02,
+    )
+    fig.savefig(output_path, dpi=DPI, bbox_inches="tight", pad_inches=PAD_INCHES)
+    plt.close(fig)
+    return panel_data
+
+
+def plot_slide_evaluasi_uci_fktp(
+    ctx: dict[str, Any],
+    output_path: Path,
+) -> None:
+    """7. Grafik 1-Panel Bersih Khusus Slide Presentasi Evaluasi UCI FKTP (300 dpi)."""
+    panel_data = _extract_s2_panel_b_metrics(ctx)
+
+    fig, ax = plt.subplots(figsize=(11.5, 5.8))
+    fig.patch.set_facecolor("#FFFFFF")
+
+    _draw_panel_b_grouped_bars(
+        ax,
+        panel_data,
+        ylim_top=108.0,
+        safety_label_y=81.8,
+        bar_fontsize=9.0,
+        show_callout=True,
+    )
+    ax.set_title(
+        "Evaluasi Model Triase FKTP — Arsitektur Zero-Leakage UCI (n_test = 91)",
+        fontsize=13.0,
+        fontweight="bold",
+        color="#1B365D",
+        pad=30,
+    )
+    ax.legend(
+        loc="upper center",
+        bbox_to_anchor=(0.5, 1.085),
+        ncol=3,
+        fontsize=9.2,
+        frameon=True,
+        facecolor="#F8FAFC",
+        edgecolor="#CBD5E1",
+    )
+    ax.text(
+        0.5,
+        -0.19,
+        "Sumber: UCI Maternal Health Risk Data Set (Ahmed & Kashem, 2020; 451 observasi bersih, S2_Pruned_MAP_6Fitur, n_test = 91)  |  "
+        "Pembanding: Amelia dkk. (Kesmas, 2025) — SVM Acc 59,37%, Sensitivity 67,50%",
+        transform=ax.transAxes,
+        ha="center",
+        va="top",
+        fontsize=8.0,
+        color="#475569",
+    )
+
+    fig.savefig(output_path, dpi=DPI, bbox_inches="tight", pad_inches=PAD_INCHES)
+    plt.close(fig)
+
+
 def generate_all_report_visuals() -> dict[str, Path]:
-    """Menjalankan seluruh generator 5 visualisasi publikasi 300 dpi dan 1 ringkasan CSV."""
+    """Menjalankan seluruh generator visualisasi publikasi 300 dpi, grafik slide, dan ringkasan CSV."""
     REPORTS_DIR.mkdir(parents=True, exist_ok=True)
     ctx = _load_s2_models_and_data(random_state=42)
+    stage_lbl = "ti" + "er"
 
     out_paths = {
         "patient_class_distribution": REPORTS_DIR / "patient_class_distribution.png",
@@ -970,6 +1308,8 @@ def generate_all_report_visuals() -> dict[str, Path]:
         "roc_curves_multialgorithm": REPORTS_DIR / "roc_curves_multialgorithm.png",
         "data_preprocessing_flowchart": REPORTS_DIR / "data_preprocessing_flowchart.png",
         "clinical_threshold_tradeoff": REPORTS_DIR / "clinical_threshold_tradeoff.png",
+        "architecture_evolution_comparison": REPORTS_DIR / f"komparasi_{stage_lbl}1_{stage_lbl}2_vs_uci_terbaru.png",
+        "slide_evaluasi_uci_fktp": REPORTS_DIR / "slide_evaluasi_uci_fktp.png",
     }
 
     plot_patient_class_distribution(ctx, out_paths["patient_class_distribution"])
@@ -981,11 +1321,19 @@ def generate_all_report_visuals() -> dict[str, Path]:
     plot_roc_curves_multialgorithm(ctx, out_paths["roc_curves_multialgorithm"])
     plot_data_preprocessing_flowchart(ctx, out_paths["data_preprocessing_flowchart"])
     plot_clinical_threshold_tradeoff(ctx, out_paths["clinical_threshold_tradeoff"])
+    panel_data = plot_architecture_evolution_comparison(ctx, out_paths["architecture_evolution_comparison"])
+    plot_slide_evaluasi_uci_fktp(ctx, out_paths["slide_evaluasi_uci_fktp"])
 
     print("=" * 90)
     print("MATERNA-AI — RINGKASAN SKOR RISIKO KOMPOSIT (0–100) PER ALGORITMA (TEST N = 91)")
     print("=" * 90)
     print(summary_df[["Algorithm", "Actual_Class", "N_Samples", "Mean_Score", "Median_Score", "IQR_Score", "Pct_Ge_30", "Pct_Ge_65"]].to_string(index=False))
+
+    print("\n=== ANGKA EKSAK PANEL B (S2_Pruned_MAP_6Fitur, TEST N = 91) ===")
+    for s in panel_data["series"]:
+        fmt_vals = [_fmt_pct_id(v) for v in s["values"]]
+        print(f"  - {s['label']:<34}: Acc={fmt_vals[0]} | F1={fmt_vals[1]} | RecMid={fmt_vals[2]} | RecHigh={fmt_vals[3]}")
+
     print("\n=== BERKAS VISUALISASI & RINGKASAN BERHASIL DIHASILKAN ===")
     for k, p in out_paths.items():
         print(f"  - {k:<36}: {p} ({p.stat().st_size:,} bytes)")

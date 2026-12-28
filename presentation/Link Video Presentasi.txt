@@ -1,20 +1,36 @@
 ================================================================================
-DOKUMENTASI LINK VIDEO PRESENTASI UTS DATA MINING
+DOKUMENTASI LINK VIDEO PRESENTASI DATA MINING — MATERNA-AI (KELOMPOK A11.4507)
 ================================================================================
-Nama Mahasiswa : Nayyara Rauf Ghani Al Khayri
-NIM            : A11.2024.16055
-Judul Proyek   : MATERNA-AI: Multi-Tier Clinical Decision Support System for
-                 Early Preeclampsia Prediction & Risk Trajectory
+Mata Kuliah    : Penambangan Data (Data Mining) — Semester Ganjil 2026/2027
+Kelompok Studi : A11.4507
+Program Studi  : S1 Teknik Informatika — Fakultas Ilmu Komputer / Fakultas Teknologi Cerdas, UDINUS
+Dosen Pengampu : Abu Salam, M.Kom
+Ketua Prodi    : Dr. De Rosal Ignatius Moses S., M.Kom
+
+Tim Peneliti   :
+1. M. Jottie Ramadhan Putu Sigit  (A11.2024.16048)
+2. Nayyara Rauf Ghani Al Khayri   (A11.2024.16055)
+3. Yola Enova Sabilla             (A11.2024.16049)
+4. Najwa Handaria Suparna         (A11.2024.16039)
+
+Judul Proyek   : MATERNA-AI: Sistem Bantu Triase Skrining Dini Risiko Maternal
+                 Berbasis Dataset Autentik UCI untuk Layanan Primer (FKTP)
 
 Link Video Presentasi (YouTube / Google Drive):
-[Silakan tempelkan URL Video Presentasi Anda di sini sebelum pengumpulan]
-Contoh: https://youtu.be/xxxx_materna_ai_uts_16055
+[Silakan tempelkan URL Video Presentasi Tim Anda di sini sebelum pengumpulan]
+Contoh: https://youtu.be/xxxx_materna_ai_a11_4507
 
-Outline Pemaparan Presentasi (Durasi 7 - 10 Menit):
-1. [00:00 - 01:30] Pendahuluan, Visi Produk MATERNA-AI, & Pembagian Brainstorming Fitur (MHS 1, 2, 3)
-2. [01:30 - 03:00] Kriteria 1 UTS: Identifikasi Masalah, Urgensi Klinis, Rumusan & Tujuan Penelitian
-3. [03:00 - 04:30] Kriteria 2 UTS: Studi Literatur (5 Jurnal Acuan), Research Gap, & Kontribusi Kebaruan
-4. [04:30 - 06:30] Kriteria 3 UTS: Perancangan Dataset (N=1.200), 30 Atribut Multi-Tier, & Data Cleaning
-5. [06:30 - 08:30] Demo Notebook & Evaluasi 4 Model (Decision Tree, KNN, Naive Bayes, SVM) + Ablasi Fitur
-6. [08:30 - 10:00] Kesimpulan & Rekomendasi Klinis Berbasis POGI
+Distribusi Pemaparan Modul Tim Peneliti:
+1. Nayyara Rauf Ghani Al Khayri (A11.2024.16055):
+   Audit kualitas data deterministik UCI (1.014 -> 451 bersih, CBV), protokol zero data leakage,
+   rekayasa hemodinamik (MAP & PulsePressure), diagnostik VIF (<= 1,3048), & seleksi fitur ACRFS (S2).
+2. M. Jottie Ramadhan Putu Sigit (A11.2024.16048):
+   Pemodelan klasifikasi ordinal multiclass 3 tingkat (Low, Mid, High Risk) pada 5 algoritma inti
+   & optimasi mitigasi Mid-Risk Collapse (Model Juara P0: Recall Mid 52,38%, Recall High 82,61%).
+3. Yola Enova Sabilla (A11.2024.16049):
+   Studi ablasi 4 ruang fitur (S1-S4), evaluasi komparatif (Ordinal QWK, Binary Triage, & tolok ukur
+   Amelia dkk., Kesmas 2025), serta alur skrining massal Batch CSV Poli KIA.
+4. Najwa Handaria Suparna (A11.2024.16039):
+   Kalibrasi probabilitas (Brier Score/ECE), Skor Indeks Risiko (0-100), interpretabilitas lokal SHAP,
+   aturan Clinical Safety Net (PNPK POGI 2016 / KMK RI No. 91/2017), & demo Streamlit 2-Tab (src/app.py).
 ================================================================================

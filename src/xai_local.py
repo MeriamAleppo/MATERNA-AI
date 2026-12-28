@@ -1,6 +1,10 @@
 """
 MATERNA-AI — Modul Explainable AI (XAI) Lokal Berbasis Exact Coalition Shapley.
 
+Kelompok Studi A11.4507 — S1 Teknik Informatika, Fakultas Ilmu Komputer / Fakultas Teknologi Cerdas, UDINUS:
+    - PIC Interpretabilitas Lokal SHAP, Kalibrasi Probabilitas, & Skor Indeks Risiko (0–100):
+      Najwa Handaria Suparna (A11.2024.16039)
+
 Menghitung kontribusi lokal eksak tiap fitur untuk 1 pasien di atas fungsi
 prediksi probabilitas penuh (termasuk StandardScaler di dalam Pipeline)
 secara seragam dan konsisten untuk seluruh keluarga algoritma (KNN, GNB,

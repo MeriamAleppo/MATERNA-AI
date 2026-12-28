@@ -2,6 +2,14 @@
 MATERNA-AI — Modul Prapemrosesan, Validasi Klinis (CBV), Rekayasa Hemodinamik,
 Diagnostik Multikolinearitas (VIF), dan Seleksi Fitur ACRFS Bebas Data Leakage.
 
+Kelompok Studi A11.4507 — S1 Teknik Informatika, Fakultas Ilmu Komputer / Fakultas Teknologi Cerdas, UDINUS:
+    - PIC Modul Data, CBV, Hemodinamik, VIF & ACRFS:
+      Nayyara Rauf Ghani Al Khayri (A11.2024.16055)
+    - Kontributor Estimator Ordinal & Mitigasi Mid-Risk (P0):
+      M. Jottie Ramadhan Putu Sigit (A11.2024.16048)
+    - Kontributor Aturan Clinical Safety Net (PNPK POGI 2016):
+      Najwa Handaria Suparna (A11.2024.16039)
+
 Sumber Data Autentik:
     Marzia Ahmed & Mohammod Abul Kashem (2020).
     Maternal Health Risk Data Set. UCI Machine Learning Repository (ID 863).
@@ -416,7 +424,7 @@ def apply_clinical_safety_net(
     diastolic_bp: float,
 ) -> dict[str, Any]:
     """
-    Lapisan pengaman klinis deterministik (Clinical Safety Net) berbasis PNPK POGI 2021.
+    Lapisan pengaman klinis deterministik (Clinical Safety Net) berbasis PNPK POGI (2016) / KMK RI No. 91/2017.
 
     Jika SystolicBP >= 140 mmHg atau DiastolicBP >= 90 mmHg, kewaspadaan triase
     otomatis dinaikkan ke High Risk (kelas 2) bila prediksi ML berada di bawah kelas 2.
@@ -434,7 +442,7 @@ def apply_clinical_safety_net(
         safety_net_triggered = True
         severity_label = "hipertensi berat (>=160/110 mmHg)" if severe_htn_flag else "ambang hipertensi kehamilan (>=140/90 mmHg)"
         reason = (
-            f"Clinical Safety Net aktif (PNPK POGI 2021): Tekanan darah pasien {sbp:.0f}/{dbp:.0f} mmHg "
+            f"Clinical Safety Net aktif (PNPK POGI (2016) / KMK RI No. 91/2017): Tekanan darah pasien {sbp:.0f}/{dbp:.0f} mmHg "
             f"memenuhi kriteria {severity_label}. Status triase dinaikkan dari prediksi model ML "
             f"'{INV_LABEL_MAP[orig_class]}' menjadi 'High Risk' untuk mencegah keterlambatan skrining preeklamsia."
         )
@@ -442,7 +450,7 @@ def apply_clinical_safety_net(
         final_class = 2
         safety_net_triggered = False
         reason = (
-            f"Konkordan dengan PNPK POGI 2021: Model ML memprediksi 'High Risk' dan tekanan darah "
+            f"Konkordan dengan PNPK POGI (2016) / KMK RI No. 91/2017: Model ML memprediksi 'High Risk' dan tekanan darah "
             f"{sbp:.0f}/{dbp:.0f} mmHg melampaui ambang hipertensi (>=140/90 mmHg)."
         )
     else:

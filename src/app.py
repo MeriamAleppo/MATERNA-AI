@@ -1,6 +1,17 @@
 """
 MATERNA-AI — Aplikasi Clinical Decision Support System (CDSS) Layanan Primer (FKTP).
 
+Kelompok Studi A11.4507 — S1 Teknik Informatika, Fakultas Ilmu Komputer / Fakultas Teknologi Cerdas, UDINUS:
+    - PIC Antarmuka Klinis Streamlit, Kalibrasi, Skor Risiko (0–100), SHAP, & Clinical Safety Net:
+      Najwa Handaria Suparna (A11.2024.16039)
+    - PIC Mode Skrining Kolektif Batch CSV Poli KIA & Evaluasi Komparatif Literatur:
+      Yola Enova Sabilla (A11.2024.16049)
+    - Tim Peneliti:
+      1. M. Jottie Ramadhan Putu Sigit (A11.2024.16048)
+      2. Nayyara Rauf Ghani Al Khayri (A11.2024.16055)
+      3. Yola Enova Sabilla (A11.2024.16049)
+      4. Najwa Handaria Suparna (A11.2024.16039)
+
 Target Pengguna:
     Bidan & Dokter Umum di Fasilitas Kesehatan Tingkat Pertama (Puskesmas & Klinik Pratama)
     sebagai alat bantu triase skrining ANC awal, bukan pengganti diagnosis klinis Sp.OG.
@@ -157,7 +168,7 @@ FKTP_RECOMMENDATIONS: dict[int, dict[str, Any]] = {
         "actions": [
             "Jadwalkan evaluasi ulang tekanan darah dan MAP lebih rapat (tiap 1–2 minggu) bersama Bidan & Dokter Umum Puskesmas.",
             "Lakukan pemeriksaan proteinuria urin carik celup (dipstick) serta verifikasi kadar gula darah puasa/sewaktu (skrining DM gestasional).",
-            "Evaluasi faktor risiko preeklamsia sesuai PNPK POGI 2021 (jika usia gestasi <16 minggu dan terdapat faktor risiko majemuk, konsultasikan indikasi profilaksis aspirin dosis rendah & suplementasi kalsium dengan dokter).",
+            "Evaluasi faktor risiko preeklamsia sesuai PNPK POGI (2016) / KMK RI No. 91/2017 (jika usia gestasi <16 minggu dan terdapat faktor risiko majemuk, konsultasikan indikasi profilaksis aspirin dosis rendah & suplementasi kalsium dengan dokter).",
         ],
     },
     2: {
@@ -166,7 +177,7 @@ FKTP_RECOMMENDATIONS: dict[int, dict[str, Any]] = {
         "actions": [
             "Segera lakukan konfirmasi ulang tekanan darah (ulang setelah istirahat 15 menit pada posisi tenang) dan pemeriksaan proteinuria dipstick di FKTP.",
             "Konsultasikan segera dengan Dokter Umum Puskesmas untuk penyiapan rujukan vertikal terencana/segera ke Dokter Sp.OG atau RS Rujukan PONEK.",
-            "Bila ditemukan hipertensi berat (>=160/110 mmHg) atau tanda bahaya eklamsia, jalankan protokol stabilisasi awal FKTP (akses IV, pemantauan ketat, koordinasi rujukan gawat darurat obstetri) sesuai PNPK POGI 2021.",
+            "Bila ditemukan hipertensi berat (>=160/110 mmHg) atau tanda bahaya eklamsia, jalankan protokol stabilisasi awal FKTP (akses IV, pemantauan ketat, koordinasi rujukan gawat darurat obstetri) sesuai PNPK POGI (2016) / KMK RI No. 91/2017.",
         ],
     },
 }
@@ -250,7 +261,7 @@ def run_fktp_triage_inference(
     1. Clinical Boundary Validation (CBV)
     2. Rekayasa fitur hemodinamik (MAP & PulsePressure)
     3. Prediksi probabilitas & kelas dengan ambang OOF terkalibrasi
-    4. Clinical Safety Net deterministik (PNPK POGI 2021)
+    4. Clinical Safety Net deterministik (PNPK POGI (2016) / KMK RI No. 91/2017)
     5. Penjelasan kontribusi fitur lokal Exact Coalition Shapley
     """
     cbv = validate_patient_cbv(
@@ -394,7 +405,7 @@ def generate_fktp_referral_summary_txt(
     lines.extend(
         [
             "",
-            "[4] REKOMENDASI TINDAK LANJUT PRAKTIK FKTP (BUKU KIA & PNPK POGI 2021)",
+            "[4] REKOMENDASI TINDAK LANJUT PRAKTIK FKTP (BUKU KIA & PNPK POGI (2016) / KMK RI No. 91/2017)",
         ]
     )
     for idx, act in enumerate(rec["actions"], start=1):
@@ -545,7 +556,7 @@ def process_batch_anc_dataframe(
     Memproses unggahan kolektif Poli KIA (Batch CSV) secara tangguh:
     - Mendukung otomatis kolom FKTP (`BS_mgdl`, `BodyTemp_C`) maupun UCI (`BS`, `BodyTemp`).
     - Menjalankan validasi CBV per baris dan menandai anomali tanpa menghentikan seluruh batch.
-    - Menghitung MAP & PulsePressure, inferensi model, serta Clinical Safety Net PNPK POGI 2021.
+    - Menghitung MAP & PulsePressure, inferensi model, serta Clinical Safety Net PNPK POGI (2016) / KMK RI No. 91/2017.
     """
     if df_input.empty:
         raise ValueError("Berkas CSV Poli KIA kosong; tidak ada baris pasien untuk diproses.")
@@ -853,6 +864,15 @@ def main() -> None:
         f"- Anomali CBV dihapus: `{audit_summary.get('cbv_invalid_hr_count', 1)}` baris\n"
         f"- Bersih akhir: `{audit_summary.get('clean_rows', 451)}` baris (Train 360 / Test 91)"
     )
+    st.sidebar.markdown("---")
+    st.sidebar.markdown("**Tim Peneliti (A11.4507 — UDINUS)**")
+    st.sidebar.caption(
+        "1. M. Jottie Ramadhan Putu Sigit (`A11.2024.16048`)\n"
+        "2. Nayyara Rauf Ghani Al Khayri (`A11.2024.16055`)\n"
+        "3. Yola Enova Sabilla (`A11.2024.16049`)\n"
+        "4. Najwa Handaria Suparna (`A11.2024.16039`)\n\n"
+        "Dosen Pengampu: Abu Salam, M.Kom"
+    )
 
     # Header Utama
     st.markdown(
@@ -864,7 +884,7 @@ def main() -> None:
                 menggunakan dataset autentik <i>UCI Maternal Health Risk</i> (zero data leakage),
                 rekayasa hemodinamik <b>MAP &amp; Pulse Pressure</b>, model aktif <b>{bundle['model_name']}</b>
                 (<code>{bundle.get('decision_rule', 'cost_bayes')}</code>),
-                dan <i>Clinical Safety Net</i> PNPK POGI 2021.
+                dan <i>Clinical Safety Net</i> PNPK POGI (2016) / KMK RI No. 91/2017.
             </p>
         </div>
         """,
@@ -873,10 +893,10 @@ def main() -> None:
     st.markdown(
         """
         <div class="clinical-disclaimer">
-            <b>Peringatan Klinis (CDSS Scope):</b> Sistem ini adalah alat bantu <b>triase skrining awal ANC di FKTP</b>,
-            <b>BUKAN pengganti diagnosis klinis dokter spesialis obstetri &amp; ginekologi (Sp.OG)</b>.
-            Dataset UCI tidak memuat pemeriksaan proteinuria urin maupun biomarker laboratorium organ target;
-            setiap kasus terindikasi hipertensi atau tanda bahaya wajib dikonfirmasi klinis dan dirujuk sesuai PNPK POGI 2021.
+            <b>Peringatan &amp; Etika Klinis (CDSS Scope):</b> Sistem ini dirancang semata-mata sebagai alat bantu <b>triase skrining awal ANC di FKTP</b>,
+            <b>BUKAN alat diagnosis medis definitif maupun pengganti keputusan klinis bidan atau dokter (Sp.OG)</b>.
+            Dataset publik UCI telah teranonimkan tanpa memuat data pribadi pasien serta tidak mencakup proteinuria urin maupun biomarker organ target;
+            setiap kasus terindikasi hipertensi atau tanda bahaya wajib dikonfirmasi klinis dan dirujuk sesuai PNPK POGI (2016) / KMK RI No. 91/2017.
         </div>
         """,
         unsafe_allow_html=True,
@@ -1011,7 +1031,7 @@ def main() -> None:
                     st.markdown(
                         f"""
                         <div class="safety-net-alert">
-                            ⚠️ CLINICAL SAFETY NET AKTIF (PNPK POGI 2021):<br/>
+                            ⚠️ CLINICAL SAFETY NET AKTIF (PNPK POGI 2016):<br/>
                             {safety['reason']}
                         </div>
                         """,
@@ -1276,7 +1296,7 @@ def main() -> None:
         st.json(bundle.get("best_params", {}))
 
         st.markdown("---")
-        st.subheader("D. Integritas Dataset Autentik UCI, Keterbatasan Klinis, & Penyelarasan Literatur (FKM UI / PNPK POGI 2021)")
+        st.subheader("D. Integritas Dataset Autentik UCI, Keterbatasan Klinis, & Penyelarasan Literatur (FKM UI / PNPK POGI (2016) / KMK RI No. 91/2017)")
         st.markdown(f"**Sitasi Sumber Data:** {UCI_CITATION}")
         age_eda = audit_summary.get("eda_extreme_age_findings", {})
         st.markdown(
@@ -1303,7 +1323,7 @@ def main() -> None:
             | Rujukan Akademik / Klinis | Fokus Kajian | Keterkaitan & Adaptasi pada MATERNA-AI (FKTP) |
             | :--- | :--- | :--- |
             | **Dwirani Amelia, Asri Adisasmita, Kemal N. Siregar, & Detty Siti Nurdiati (2025)** — *Kesmas: National Public Health Journal*, 20(2): 147–156, DOI: `10.7454/kesmas.v20i2.2243` | Pemanfaatan *machine learning* (SVM *threshold* `0.43`, Sensitivitas `67,5%`, Spesifisitas `57,23%`, AUC `0,67–0,68`, n=`638` bersih) untuk skrining preeklamsia di layanan primer Indonesia. | Mendukung fokus MATERNA-AI pada triase dini FKTP tanpa biomarker RS rujukan dan perlunya penyesuaian keputusan asimetris (*Cost-Bayes OOF*) serta evaluasi *Multiclass + Binary Triage*. |
-            | **PNPK POGI (2021)** — *Diagnosis dan Tata Laksana Preeklamsia* | Ambang hipertensi kehamilan (`>= 140/90` mmHg), hipertensi berat (`>= 160/110` mmHg), dan protokol rujukan berjenjang FKTP &rarr; Sp.OG. | Menjadi landasan aturan deterministik **Clinical Safety Net** pada lapisan inferensi untuk mengeskalasi pasien hipertensi ke status Risiko Tinggi secara transparan. |
+            | **PNPK POGI (2016) / KMK RI No. 91/2017** — *Diagnosis dan Tata Laksana Preeklampsia* | Ambang hipertensi kehamilan (`>= 140/90` mmHg), hipertensi berat (`>= 160/110` mmHg), dan protokol rujukan berjenjang FKTP &rarr; Sp.OG. | Menjadi landasan aturan deterministik **Clinical Safety Net** pada lapisan inferensi untuk mengeskalasi pasien hipertensi ke status Risiko Tinggi secara transparan. |
             """
         )
 

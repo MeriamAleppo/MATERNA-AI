@@ -4,15 +4,15 @@
 
 [![Python](https://img.shields.io/badge/Python-3.14-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
 [![Scikit-Learn](https://img.shields.io/badge/Scikit--Learn-1.10-F7931E?style=for-the-badge&logo=scikitlearn&logoColor=white)](https://scikit-learn.org/)
-[![XAI](https://img.shields.io/badge/XAI-Exact%20Coalition%20Shapley-0D9488?style=for-the-badge)](#35-explainable-ai-exact-coalition-shapley--clinical-safety-net-pnpk-pogi-2021)
+[![XAI](https://img.shields.io/badge/XAI-Exact%20Coalition%20Shapley-0D9488?style=for-the-badge)](#45-explainable-ai-exact-coalition-shapley--clinical-safety-net-pnpk-pogi-2016--kmk-ri-no-912017)
 [![Streamlit](https://img.shields.io/badge/Streamlit-1.66-FF4B4B?style=for-the-badge&logo=streamlit&logoColor=white)](https://streamlit.io/)
-[![Dataset](https://img.shields.io/badge/UCI%20ID%20863-451%20Unik%20Bersih-0A66C2?style=for-the-badge)](#4-audit-dataset-autentik-uci--temuan-eda)
-[![Best Test F1-Macro](https://img.shields.io/badge/P0%20Recall%20Mid%20Risk-52.38%25%20(vs%2019.05%25)-2EA043?style=for-the-badge)](#5-benchmark-studi-ablasi-s1s4--mitigasi-mid-risk)
+[![Dataset](https://img.shields.io/badge/UCI%20ID%20863-451%20Unik%20Bersih-0A66C2?style=for-the-badge)](#5-audit-dataset-autentik-uci--temuan-eda)
+[![Best Test F1-Macro](https://img.shields.io/badge/P0%20Recall%20Mid%20Risk-52.38%25%20(vs%2019.05%25)-2EA043?style=for-the-badge)](#6-benchmark-studi-ablasi-s1s4--mitigasi-mid-risk)
 
 <p align="center">
   <b>Mata Kuliah:</b> Penambangan Data (<i>Data Mining</i>) — Semester Ganjil 2026/2027 &nbsp;|&nbsp;
   <b>Kelompok Studi:</b> A11.4507<br/>
-  <b>Institusi:</b> Program Studi S1 Teknik Informatika, Fakultas Ilmu Komputer, Universitas Dian Nuswantoro (UDINUS), Semarang<br/>
+  <b>Institusi:</b> Program Studi S1 Teknik Informatika — Fakultas Ilmu Komputer / Fakultas Teknologi Cerdas, Universitas Dian Nuswantoro (UDINUS), Semarang<br/>
   <b>Dosen Pengampu:</b> Abu Salam, M.Kom &nbsp;|&nbsp;
   <b>Ketua Program Studi:</b> Dr. De Rosal Ignatius Moses S., M.Kom
 </p>
@@ -20,14 +20,15 @@
 ---
 
 [Ringkasan & Ruang Lingkup FKTP](#1-ringkasan-eksekutif--ruang-lingkup-cdss-fktp) •
-[Identitas Peneliti](#2-identitas-akademik--peneliti) •
-[Metodologi Bebas Leakage](#3-arsitektur-klinis--metodologi-bebas-data-leakage) •
-[Audit UCI & VIF/ACRFS](#4-audit-dataset-autentik-uci--temuan-eda) •
-[Benchmark & Tuning Mid Risk](#5-benchmark-studi-ablasi-s1s4--mitigasi-mid-risk) •
-[Fitur Operasional Streamlit](#6-fitur-operasional-cdss-fktp-streamlit) •
-[Struktur Repositori](#7-struktur-direktori-repositori) •
-[Panduan Eksekusi](#8-panduan-instalasi--eksekusi-sistem) •
-[Etika & Referensi](#9-etika-klinis--referensi-ilmiah)
+[Identitas & Tim Peneliti](#2-identitas-akademik--tim-peneliti) •
+[Fitur Utama Sistem](#3-penjelasan-fitur-utama-sistem-materna-ai-versi-terbaru) •
+[Metodologi Bebas Leakage](#4-arsitektur-klinis--metodologi-bebas-data-leakage) •
+[Audit UCI & VIF/ACRFS](#5-audit-dataset-autentik-uci--temuan-eda) •
+[Benchmark & Tuning Mid Risk](#6-benchmark-studi-ablasi-s1s4--mitigasi-mid-risk) •
+[Operasional Streamlit](#7-fitur-operasional-cdss-fktp-srcapppy) •
+[Struktur Repositori](#8-struktur-direktori-repositori) •
+[Panduan Eksekusi](#9-panduan-instalasi--eksekusi-sistem) •
+[Etika & Referensi](#10-etika-klinis--referensi-ilmiah)
 
 </div>
 
@@ -39,24 +40,55 @@
 
 > [!WARNING]
 > **Batasan Penggunaan Klinis (CDSS Scope):**
-> **MATERNA-AI** adalah alat bantu **triase skrining awal Antenatal Care (ANC) di FKTP**, **BUKAN pengganti diagnosis klinis dokter spesialis obstetri & ginekologi (Sp.OG)**. Dataset UCI hanya merekam 6 parameter klinis dasar (`Age`, `SystolicBP`, `DiastolicBP`, `BS`, `BodyTemp`, `HeartRate`) dan **tidak memuat** proteinuria urin, usia gestasi, paritas, trombosit, kreatinin, SGOT/SGPT, maupun USG *Doppler*. Setiap kasus hipertensi atau tanda bahaya wajib dikonfirmasi klinis dan dirujuk sesuai **PNPK POGI 2021**.
+> **MATERNA-AI** adalah alat bantu **triase skrining awal Antenatal Care (ANC) di FKTP**, **BUKAN pengganti diagnosis klinis dokter spesialis obstetri & ginekologi (Sp.OG)**. Dataset UCI hanya merekam 6 parameter klinis dasar (`Age`, `SystolicBP`, `DiastolicBP`, `BS`, `BodyTemp`, `HeartRate`) dan **tidak memuat** proteinuria urin, usia gestasi, paritas, trombosit, kreatinin, SGOT/SGPT, maupun USG *Doppler*. Setiap kasus hipertensi atau tanda bahaya wajib dikonfirmasi klinis dan dirujuk sesuai **PNPK POGI (2016) / KMK RI No. 91/2017**.
 
 ---
 
-## 2. Identitas Akademik & Peneliti
+## 2. Identitas Akademik & Tim Peneliti
 
 | Komponen Metadata | Keterangan Resmi |
 | :--- | :--- |
-| **Nama Peneliti Utama** | **Nayyara Rauf Ghani Al Khayri** (`A11.2024.16055`) |
+| **Kelompok Studi** | `A11.4507` |
+| **Tim Peneliti** | 1. **M. Jottie Ramadhan Putu Sigit** (`A11.2024.16048`)<br>2. **Nayyara Rauf Ghani Al Khayri** (`A11.2024.16055`)<br>3. **Yola Enova Sabilla** (`A11.2024.16049`)<br>4. **Najwa Handaria Suparna** (`A11.2024.16039`) |
 | **Mata Kuliah** | Penambangan Data (*Data Mining*) — Semester Ganjil 2026/2027 |
-| **Program Studi / Fakultas** | S1 Teknik Informatika — Fakultas Ilmu Komputer, Universitas Dian Nuswantoro (UDINUS) |
-| **Kelompok Studi** | A11.4507 |
+| **Program Studi / Fakultas** | S1 Teknik Informatika — Fakultas Ilmu Komputer / Fakultas Teknologi Cerdas, Universitas Dian Nuswantoro (UDINUS) |
 | **Dosen Pengampu** | Abu Salam, M.Kom |
 | **Ketua Program Studi** | Dr. De Rosal Ignatius Moses S., M.Kom |
 
+### Distribusi Modul & Tanggung Jawab Tim (Arsitektur Terbaru)
+
+| Anggota Tim | NIM | Modul & Fokus Kontribusi (Pasca-Revisi UCI) |
+| :--- | :--- | :--- |
+| **Nayyara Rauf Ghani Al Khayri** | `A11.2024.16055` | Audit kualitas data deterministik (CBV), protokol *zero data leakage*, rekayasa hemodinamik (`MAP` & `PulsePressure`), diagnostik VIF, dan seleksi fitur ACRFS (`S2_Pruned_MAP_6Fitur`). |
+| **M. Jottie Ramadhan Putu Sigit** | `A11.2024.16048` | Pemodelan klasifikasi *ordinal multiclass* 3 tingkat (`Low`, `Mid`, `High Risk`) pada 5 algoritma inti serta optimasi mitigasi *Mid-Risk Collapse* (Eksperimen P0). |
+| **Yola Enova Sabilla** | `A11.2024.16049` | Studi ablasi 4 ruang fitur (`S1`–`S4`), evaluasi komparatif (*Ordinal QWK*, *Binary Triage*, & tolok ukur *Amelia dkk., Kesmas 2025*), serta alur skrining massal *Batch* CSV Poli KIA. |
+| **Najwa Handaria Suparna** | `A11.2024.16039` | Kalibrasi probabilitas (*Brier Score*/ECE), Skor Indeks Risiko ($0\text{–}100$), interpretabilitas lokal SHAP, aturan *Clinical Safety Net* (PNPK POGI 2016), dan antarmuka klinis Streamlit (`src/app.py`). |
+
 ---
 
-## 3. Arsitektur Klinis & Metodologi Bebas *Data Leakage*
+## 3. Penjelasan Fitur Utama Sistem MATERNA-AI (Versi Terbaru)
+
+Seluruh fitur berikut berjalan pada **1 dataset publik autentik tunggal** (*UCI Maternal Health Risk Data Set*, Ahmed & Kashem 2020; **451 observasi bersih**, split terstratifikasi 80:20) dan difokuskan penuh untuk skrining dini di **FKTP (Layanan Primer: Puskesmas & Klinik Pratama)** tanpa ketergantungan biomarker laboratorium:
+
+1. **Audit Data Deterministik & *Clinical Boundary Validation* (CBV):**
+   Membersihkan 1.014 rekaman mentah secara otomatis dari 562 baris duplikat identik dan 1 anomali fisiologis (`HeartRate = 7` bpm) menjadi 451 pasien unik bersih, serta memvalidasi batas wajar input tanda vital secara *real-time* agar tidak terjadi kesalahan pencatatan (misalnya tekanan sistolik $\le$ diastolik).
+2. **Rekayasa Indikator Hemodinamik (`MAP` & `PulsePressure`) + Seleksi ACRFS:**
+   Mengonversi `SystolicBP` dan `DiastolicBP` yang kolinear menjadi *Mean Arterial Pressure* ($\text{MAP}$) dan *Pulse Pressure* pada ruang fitur **`S2_Pruned_MAP_6Fitur`** (`Age`, `BS`, `BodyTemp`, `HeartRate`, `MAP`, `PulsePressure`), menurunkan multikolinearitas ke $\text{VIF} \le 1{,}3048$, serta memeringkatkan kontribusi prediktor secara *leakage-free* di dalam `X_train` (peringkat teratas: `BS`, `MAP`, `BodyTemp`).
+3. **Klasifikasi *Ordinal Multiclass* & Mitigasi *Mid-Risk Collapse* (Model Juara P0):**
+   Membandingkan 5 algoritma (`Logistic Regression`, `KNN`, `Gaussian NB`, `Decision Tree`, `SVM`) di dalam 5-Fold Stratified CV dan menerapkan *Mid-Risk Tuning* (P0). Hasil pada data uji ($n = 91$) meningkatkan **Recall *Mid Risk* menjadi 52,38%** (dari 14,29% pada baseline), mempertahankan **Recall *High Risk* 82,61%** ($\ge 80\%$), serta mencapai **0 kasus *High Risk* yang lolos ke *Low Risk***.
+4. **Kalibrasi Probabilitas, Skor Indeks Risiko ($0\text{–}100$), & *Explainable AI* (SHAP):**
+   Mengonversi probabilitas terkalibrasi 3 kelas menjadi skor kontinu $S_{\text{risk}} = 100 \times (0{,}5 \cdot P(\text{Mid}) + 1{,}0 \cdot P(\text{High}))$ yang divalidasi dengan *Brier Score* dan ECE, dilengkapi grafik nilai Shapley (SHAP) per pasien agar bidan/dokter memahami faktor spesifik pendorong risiko (seperti lonjakan gula darah atau MAP).
+5. ***Clinical Safety Net* (PNPK POGI 2016 / KMK RI No. 91/2017) & Ekspor Ringkasan Rujukan:**
+   Menyediakan lapisan pengaman deterministik yang otomatis mengeskalasi status ke ***High Risk*** bila tekanan darah mencapai $\ge 140/90\text{ mmHg}$, disertai rekomendasi tindak lanjut FKTP dan tombol unduh ringkasan klinis rujukan dalam format **`.txt`** maupun **`.csv`**.
+6. **Antarmuka Web Klinis Streamlit 2-Tab (`src/app.py`):**
+   - **Tab 1 — Skrining Pasien Tunggal (Poli KIA / ANC):** Input 6 tanda vital dengan konversi satuan lokal (`mg/dL` dan `°C`), kalkulator otomatis `MAP` & `PulsePressure`, kartu Skor Risiko ($0\text{–}100$), grafik SHAP, dan ekspor rujukan.
+   - **Tab 2 — Skrining Kolektif (*Batch Processing* Poli KIA):** Unggah berkas CSV daftar kunjungan ANC untuk menghitung kategori risiko, skor ($0\text{–}100$), dan prioritas rujukan banyak pasien secara serentak.
+
+*(Catatan Arsitektur: Pemodelan Layanan Rujukan Lanjutan / FKRTL RS Rujukan yang sebelumnya memakai data sintetis dengan skor semu 100% telah dihapus demi integritas ilmiah dan diposisikan sebagai **Future Work** menunggu ketersediaan data rekam medis laboratorium RS asli.)*
+
+---
+
+## 4. Arsitektur Klinis & Metodologi Bebas *Data Leakage*
 
 ```mermaid
 flowchart TD
@@ -70,20 +102,20 @@ flowchart TD
     H --> I["Aplikasi FKTP Streamlit: Skrining Tunggal + Ekspor Rujukan (.txt/.csv) + Batch CSV Poli KIA + XAI + Safety Net"]
 ```
 
-### 3.1. *Clinical Boundary Validation* (CBV) & Konversi Satuan FKTP Indonesia
+### 4.1. *Clinical Boundary Validation* (CBV) & Konversi Satuan FKTP Indonesia
 - **Validasi Fisiologis Deterministik (`validate_patient_cbv`):** Menolak masukan mustahil secara fisiologis (`SystolicBP <= DiastolicBP` atau `HeartRate < 40` atau `HeartRate > 200` bpm), serta menampilkan peringatan verifikasi identitas/usia bila `Age < 15` atau `Age > 50` tahun.
 - **Konversi Otomatis Praktik FKTP:**
   - Glukosa darah: $\text{BS}_{\text{mmol/L}} = \text{BS}_{\text{mg/dL}} / 18.0$.
   - Suhu tubuh: $T_{^\circ\text{F}} = (T_{^\circ\text{C}} \times 9/5) + 32$.
 
-### 3.2. Rekayasa Hemodinamik & Diagnostik Multikolinearitas (VIF)
+### 4.2. Rekayasa Hemodinamik & Diagnostik Multikolinearitas (VIF)
 Pada himpunan latih (`n = 360`), diturunkan:
 - **Mean Arterial Pressure:** $\text{MAP} = (\text{SystolicBP} + 2 \times \text{DiastolicBP}) / 3$
 - **Pulse Pressure:** $\text{PulsePressure} = \text{SystolicBP} - \text{DiastolicBP}$
 
 Menggabungkan ke-6 fitur asli dengan `MAP` dan `PulsePressure` sekaligus (`Full_8Fitur_Kolinear`) memicu multikolinearitas linear sempurna ($\text{VIF} = \infty$). Pemangkasan terstruktur pada **`S2_Pruned_MAP_6Fitur`** menekan seluruh nilai VIF di bawah `1.31` (`1.0558` – `1.3048`).
 
-### 3.3. Seleksi Fitur ACRFS (*Aggregated Coefficient Ranking Feature Selection*)
+### 4.3. Seleksi Fitur ACRFS (*Aggregated Coefficient Ranking Feature Selection*)
 Evaluasi **ACRFS** (*Sreehari & Babu, 2025*) dihitung **secara eksklusif pada `X_train` (`n = 360`)**:
 
 | Peringkat ACRFS (`S2`) | Fitur | `\|r\| Pearson` | Rank Pearson | `Mutual Info` | Rank MI | `Chi2 Score` | Rank Chi2 | `R_final` |
@@ -95,19 +127,19 @@ Evaluasi **ACRFS** (*Sreehari & Babu, 2025*) dihitung **secara eksklusif pada `X
 | **5** | `Age` | `0.1833` | 6 | `0.0890` | 4 | `2.2911` | 5 | **`5.0000`** |
 | **6** | `PulsePressure` | `0.2216` | 5 | `0.0000` | 6 | `1.3188` | 6 | **`5.6667`** |
 
-### 3.4. Empat Skenario Ruang Fitur Studi Ablasi (`S1–S4`)
+### 4.4. Empat Skenario Ruang Fitur Studi Ablasi (`S1–S4`)
 - **`S1_UCI_Asli_6Fitur`:** `Age, SystolicBP, DiastolicBP, BS, BodyTemp, HeartRate`
 - **`S2_Pruned_MAP_6Fitur`:** `Age, BS, BodyTemp, HeartRate, MAP, PulsePressure`
 - **`S3_ACRFS_Top5`:** `BS, MAP, BodyTemp, HeartRate, Age`
 - **`S4_ACRFS_Top4`:** `BS, MAP, BodyTemp, HeartRate`
 
-### 3.5. *Explainable AI* (*Exact Coalition Shapley*) & *Clinical Safety Net* PNPK POGI 2021
+### 4.5. *Explainable AI* (*Exact Coalition Shapley*) & *Clinical Safety Net* PNPK POGI (2016) / KMK RI No. 91/2017
 - **XAI Lokal Eksak (`src/xai_local.py`):** Evaluasi penuh $2^6 = 64$ koalisi secara vektorisasi di atas distribusi referensi `X_train` (`n = 360`) menggunakan probabilitas terkalibrasi murni dari `OOFThresholdClassifier.predict_proba`, menghasilkan galat aditivitas $< 10^{-15}$.
-- **Clinical Safety Net (`apply_clinical_safety_net`):** Berdasarkan **PNPK POGI 2021**, apabila `SystolicBP >= 140` mmHg atau `DiastolicBP >= 90` mmHg sementara prediksi ML berada di bawah *High Risk*, status triase otomatis dinaikkan ke **`High Risk`** disertai alasan klinis transparan.
+- **Clinical Safety Net (`apply_clinical_safety_net`):** Berdasarkan **PNPK POGI (2016) / KMK RI No. 91/2017**, apabila `SystolicBP >= 140` mmHg atau `DiastolicBP >= 90` mmHg sementara prediksi ML berada di bawah *High Risk*, status triase otomatis dinaikkan ke **`High Risk`** disertai alasan klinis transparan.
 
 ---
 
-## 4. Audit Dataset Autentik UCI & Temuan EDA
+## 5. Audit Dataset Autentik UCI & Temuan EDA
 
 | Tahapan Audit & Partisi | Jumlah Baris | Rincian Distribusi Kelas / Catatan |
 | :--- | :---: | :--- |
@@ -120,14 +152,14 @@ Evaluasi **ACRFS** (*Sreehari & Babu, 2025*) dihitung **secara eksklusif pada `X
 
 ---
 
-## 5. Benchmark Studi Ablasi (`S1–S4`) & Mitigasi *Mid Risk*
+## 6. Benchmark Studi Ablasi (`S1–S4`) & Mitigasi *Mid Risk*
 
 Seluruh eksperimen dieksekusi pada data uji independen (`Test n = 91`) dengan validasi silang `StratifiedKFold(n_splits=5, shuffle=True, random_state=42)` di dalam `X_train` (`n = 360`, bebas *data leakage*).
 
-### 5.1. Ringkasan Ablasi Dasar (`S1–S4 × 5` Algoritma)
+### 6.1. Ringkasan Ablasi Dasar (`S1–S4 × 5` Algoritma)
 Rekap lengkap 20 baris tersimpan di `reports/benchmark_uci_results.csv` (`Experiment_Track = Base_Ablation_S1_S4`). Pada tahap dasar ini, **SVM (`S1`)** mencatat `Test F1-Macro = 0.6267` (`Recall High = 0.7826`, `Recall Mid = 0.2381`), sedangkan **SVM (`S2_Pruned_MAP_6Fitur`)** mencatat `CV F1-Macro = 0.6477`, `Test Acc = 0.7143`, `Recall High = 0.8261`, `ECE = 0.0472`, namun `Recall Mid Risk = 0.1429` (`3/21`).
 
-### 5.2. Diagnosis & Mitigasi *False Negative* Kelas *Mid Risk* + Kalibrasi (`S2` & `S3`)
+### 6.2. Diagnosis & Mitigasi *False Negative* Kelas *Mid Risk* + Kalibrasi (`S2` & `S3`)
 
 | Skenario | Varian Model / Kalibrasi | Aturan Keputusan | CV F1-Macro OOF | Test Acc | Test F1-Macro | Recall Low | Recall Mid | Recall High | MC Brier | MC ECE | ECE High | Confusion Matrix `[Low, Mid, High]` |
 | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
@@ -157,10 +189,10 @@ Rekap lengkap 20 baris tersimpan di `reports/benchmark_uci_results.csv` (`Experi
 
 ---
 
-## 6. Fitur Operasional CDSS FKTP (`src/app.py`)
+## 7. Fitur Operasional CDSS FKTP (`src/app.py`)
 
 1. **Tab 1 — Skrining Pasien Tunggal & Ekspor Surat Rujukan FKTP:**
-   - Dilengkapi 3 tombol **Vignet Kasus Simulasi ANC** (**Kasus A** *Low Risk*, **Kasus B** *Mid Risk*, **Kasus C** *High Risk* $\ge 140/90$ & `MAP >= 105` mmHg), input 6 parameter tanda vital dengan opsi konversi otomatis glukosa (`mg/dL` &harr; `mmol/L`) dan suhu (`°C` &harr; `°F`), kalkulator `MAP` & `PulsePressure`, *Clinical Safety Net* PNPK POGI 2021, serta grafik *Exact Coalition Shapley*.
+   - Dilengkapi 3 tombol **Vignet Kasus Simulasi ANC** (**Kasus A** *Low Risk*, **Kasus B** *Mid Risk*, **Kasus C** *High Risk* $\ge 140/90$ & `MAP >= 105` mmHg), input 6 parameter tanda vital dengan opsi konversi otomatis glukosa (`mg/dL` &harr; `mmol/L`) dan suhu (`°C` &harr; `°F`), kalkulator `MAP` & `PulsePressure`, *Clinical Safety Net* PNPK POGI (2016) / KMK RI No. 91/2017, serta grafik *Exact Coalition Shapley*.
    - **Unduh Surat Rujukan Ringkas FKTP (`.txt`) & Ringkasan Triase (`.csv`):** Memuat waktu skrining, ID pasien, seluruh nilai tanda vital, `MAP`, `PulsePressure`, strata risiko hasil triase, rincian probabilitas 3 kelas, status *Clinical Safety Net*, kontribusi XAI lokal, dan rekomendasi tindak lanjut KIA.
 2. **Tab 2 — Mode Skrining Kolektif Poli KIA (*Batch CSV*):**
    - Tombol **Unduh Template CSV Pasien ANC** (5 contoh baris realistis: `PatientID, Age, SystolicBP, DiastolicBP, BS_mgdl, BodyTemp_C, HeartRate`).
@@ -170,7 +202,7 @@ Rekap lengkap 20 baris tersimpan di `reports/benchmark_uci_results.csv` (`Experi
 
 ---
 
-## 7. Struktur Direktori Repositori
+## 8. Struktur Direktori Repositori
 
 ```text
 MATERNA-AI/
@@ -214,7 +246,7 @@ MATERNA-AI/
 
 ---
 
-## 8. Panduan Instalasi & Eksekusi Sistem
+## 9. Panduan Instalasi & Eksekusi Sistem
 
 ```powershell
 # 1. Verifikasi / pasang dependensi pada virtual environment (.venv)
@@ -233,12 +265,14 @@ uv pip install --python .\.venv\Scripts\python.exe -r requirements.txt
 
 ---
 
-## 9. Etika Klinis & Referensi Ilmiah
+## 10. Etika Klinis & Referensi Ilmiah
+
+> **Pernyataan Etika Klinis:** MATERNA-AI dirancang semata-mata sebagai *Clinical Decision Support System* (CDSS) untuk skrining awal dan triase risiko maternal di FKTP, **bukan** sebagai alat diagnosis medis definitif maupun pengganti keputusan klinis bidan atau dokter. Seluruh evaluasi menggunakan dataset publik teranonimkan tanpa memuat data pribadi pasien (patuh terhadap prinsip privasi data kesehatan).
 
 1. **Marzia Ahmed & Mohammod Abul Kashem (2020).** *Maternal Health Risk Data Set*. UCI Machine Learning Repository (ID 863). DOI: `10.24432/C5DP5D`.
-2. **Perkumpulan Obstetri dan Ginekologi Indonesia (POGI) (2021).** *Pedoman Nasional Pelayanan Kedokteran (PNPK): Diagnosis dan Tata Laksana Preeklamsia*. Jakarta: HKFM POGI.
+2. **Perkumpulan Obstetri dan Ginekologi Indonesia (POGI) & Himpunan Kedokteran Feto Maternal (HKFM) (2016).** *Pedoman Nasional Pelayanan Kedokteran (PNPK): Diagnosis dan Tata Laksana Preeklampsia* (Ditetapkan melalui KMK RI No. HK.01.07/MENKES/91/2017, Lampiran II). Jakarta: POGI & Kementerian Kesehatan RI.
 3. **Dwirani Amelia, Asri Adisasmita, Kemal N. Siregar, & Detty Siti Nurdiati (2025).** "Machine Learning for Preeclampsia Prediction: Enhancing Screening in Primary Health Care," *Kesmas: Jurnal Kesehatan Masyarakat Nasional (National Public Health Journal)*, vol. 20, no. 2, pp. 147–156. DOI: `10.7454/kesmas.v20i2.2243`.
-4. **E. Sreehari & L. D. D. Babu (2025).** "A novel aggregated coefficient ranking based feature selection strategy for enhancing the diagnosis of breast cancer classification using machine learning," *Scientific Reports*, vol. 15, DOI: `10.1038/s41598-025-87826-7`.
+4. **E. Sreehari & L. D. Dhinesh Babu (2025).** "A novel aggregated coefficient ranking based feature selection strategy for enhancing the diagnosis of breast cancer classification using machine learning," *Scientific Reports*, vol. 15, DOI: `10.1038/s41598-025-87826-7`.
 5. **S. Kapoor & A. Narayanan (2023).** "Leakage and the reproducibility crisis in machine-learning-based science," *Patterns*, vol. 4, no. 9, 100804. DOI: `10.1016/j.patter.2023.100804`.
 6. **B. Van Calster, D. J. McLernon, M. van Smeden, L. Wynants, & E. W. Steyerberg (2019).** "Calibration: the Achilles heel of predictive analytics," *BMC Medicine*, vol. 17, 230. DOI: `10.1186/s12916-019-1466-7`.
 7. **S. M. Lundberg & S.-I. Lee (2017).** "A unified approach to interpreting model predictions," *Advances in Neural Information Processing Systems (NeurIPS)*, vol. 30, pp. 4765–4774.
@@ -247,6 +281,6 @@ uv pip install --python .\.venv\Scripts\python.exe -r requirements.txt
 
 <div align="center">
 
-**© 2026 Kelompok Studi A11.4507 — Program Studi S1 Teknik Informatika, Fakultas Ilmu Komputer, Universitas Dian Nuswantoro (UDINUS), Semarang.**
+**© 2026 Kelompok Studi A11.4507 — Program Studi S1 Teknik Informatika, Fakultas Ilmu Komputer / Fakultas Teknologi Cerdas, Universitas Dian Nuswantoro (UDINUS), Semarang.**
 
 </div>
